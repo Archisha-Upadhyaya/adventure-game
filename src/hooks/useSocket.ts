@@ -1,0 +1,54 @@
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import { io, Socket } from "socket.io-client";
+import type { ServerToClientEvents, ClientToServerEvents } from "@/types/game";
+
+type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+export function useSocket() {
+  const socketRef = useRef<GameSocket | null>(null);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    const socket: GameSocket = io(window.location.origin, {
+      path: "/socket.io",
+      autoConnect: true,
+    });
+
+    socketRef.current = socket;
+
+    socket.on("connect", () => setConnected(true));
+    socket.on("disconnect", () => setConnected(false));
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  const emit = useCallback(
+    <E extends keyof ClientToServerEvents>(
+      event: E,
+      ...args: Parameters<ClientToServerEvents[E]>
+    ) => {
+      socketRef.current?.emit(event, ...args);
+    },
+    []
+  );
+
+  const on = useCallback(
+    <E extends keyof ServerToClientEvents>(
+      event: E,
+      handler: ServerToClientEvents[E]
+    ) => {
+      socketRef.current?.on(event, handler as any);
+      return () => {
+        socketRef.current?.off(event, handler as any);
+      };
+    },
+    []
+  );
+
+  return { connected, emit, on, socket: socketRef.current };
+}
