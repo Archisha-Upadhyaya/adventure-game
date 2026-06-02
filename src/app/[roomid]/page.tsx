@@ -103,10 +103,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   useEffect(() => {
     localRollRef.current = localRoll;
   }, [localRoll]);
-  const activePlayerIdRef = useRef(activePlayerId);
-  useEffect(() => {
-    activePlayerIdRef.current = activePlayerId;
-  }, [activePlayerId]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -143,6 +139,11 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         const active =
           data.players.find((p) => p.id === data.active_player_id) ?? data.players[0] ?? null;
         setCurrentPlayer(active);
+      }),
+      on("game:local-active" as any, (data: { active_player_id: string }) => {
+        // Turn rotated to the next player (server-driven). Reflect it locally.
+        setActivePlayerId(data.active_player_id);
+        setTeleportActive(false);
       }),
       on("game:state", (state) => {
         setGameState(state);
@@ -362,17 +363,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const handleRollStart = useCallback(() => {
     emit("roll-start" as any);
   }, [emit]);
-
-  // Local hotseat: switch which player this device is controlling.
-  const handleSetActivePlayer = useCallback(
-    (id: string) => {
-      if (id === activePlayerIdRef.current) return;
-      emit("local:set-active" as any, { player_id: id });
-      setActivePlayerId(id);
-      setTeleportActive(false); // toggle is per-controlled-hero
-    },
-    [emit]
-  );
 
   // Local hotseat: keep the controlled player's record fresh from authoritative state.
   useEffect(() => {
@@ -1079,8 +1069,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           <div className="bg-zinc-800/50 rounded-lg p-4">
             <div className="mb-2 flex items-baseline justify-between">
               <h3 className="font-semibold">Party</h3>
-              {localMode && (
-                <span className="text-[10px] text-zinc-500">Tap a hero to take their turn</span>
+              {localMode && gameState.room.status === "playing" && (
+                <span className="text-[10px] text-amber-400">▶ {currentPlayer?.username}&rsquo;s turn</span>
               )}
             </div>
             <table className="w-full text-sm">
@@ -1098,10 +1088,9 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   return (
                     <tr
                       key={p.id}
-                      onClick={localMode ? () => handleSetActivePlayer(p.id) : undefined}
                       className={`${p.hp <= 0 ? "opacity-40" : ""} ${
-                        localMode ? "cursor-pointer transition-colors" : ""
-                      } ${isActive ? "bg-amber-500/15" : localMode ? "hover:bg-zinc-700/40" : ""}`}
+                        isActive ? "bg-amber-500/15" : ""
+                      }`}
                     >
                       <td className="py-0.5 pl-1">
                         <span

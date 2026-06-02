@@ -2,6 +2,52 @@ import type { Player, WorldEntity, HiddenItem, RoomEvent } from '@/types/game';
 import { MAX_HP } from '@/types/game';
 import { getPlayer, addRoomEvent, updatePlayer, updateWorldEntity } from './room-service';
 import { ITEMS, MAX_INVENTORY_SIZE } from '@/data/game-rules';
+import { armItemEffect } from './game-state-store';
+
+/** Remove one copy of an item from a player's inventory, or null if not held. */
+function consumeFromInventory(inventory: string[], itemId: string): string[] | null {
+  const idx = inventory.indexOf(itemId);
+  if (idx === -1) return null;
+  return inventory.filter((_, i) => i !== idx);
+}
+
+/** Divine Amulet (universal): restore 10 HP once, then the amulet is spent. */
+export async function useDivineAmulet(playerId: string): Promise<{ healed: number }> {
+  const player = await getPlayer(playerId);
+  if (!player) throw new Error('Player not found');
+  const newInventory = consumeFromInventory(player.inventory, 'divine_amulet');
+  if (!newInventory) throw new Error('No Divine Amulet in inventory');
+
+  const newHp = Math.min(MAX_HP, player.hp + 10);
+  await updatePlayer(playerId, { hp: newHp, inventory: newInventory as any });
+  await addRoomEvent(
+    player.room_id,
+    playerId,
+    'ITEM_USED',
+    `${player.username} used the Divine Amulet`,
+    `Restored ${newHp - player.hp} HP`
+  );
+  return { healed: newHp - player.hp };
+}
+
+/** Shadowfang (universal): arm a single free move — the next move costs no stamina. */
+export async function useShadowfang(playerId: string): Promise<{ armed: true }> {
+  const player = await getPlayer(playerId);
+  if (!player) throw new Error('Player not found');
+  const newInventory = consumeFromInventory(player.inventory, 'shadowfang');
+  if (!newInventory) throw new Error('No Shadowfang in inventory');
+
+  await updatePlayer(playerId, { inventory: newInventory as any });
+  armItemEffect(player.room_id, playerId, 'free_move');
+  await addRoomEvent(
+    player.room_id,
+    playerId,
+    'ITEM_USED',
+    `${player.username} slipped into the shadows`,
+    'Next move costs no stamina'
+  );
+  return { armed: true };
+}
 
 export async function checkHiddenItems(
   playerId: string,

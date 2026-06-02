@@ -7,7 +7,7 @@ import { resolveHealing } from './healing-service';
 import { checkHiddenItems } from './item-service';
 import { checkBossProximity } from './combat-service';
 import { checkTreasure } from './treasure-service';
-import { getPlayerPosition, setPlayerPosition, saveMoveSnapshot, getTeleportCount, incrementTeleportCount } from './game-state-store';
+import { getPlayerPosition, setPlayerPosition, saveMoveSnapshot, getTeleportCount, incrementTeleportCount, consumeItemEffect } from './game-state-store';
 import { findPath, getNeighbors } from './movement';
 import regionsData from '@/data/regions.json';
 
@@ -68,9 +68,14 @@ export async function resolveMovement(
   // advances on teleport moves, so normal moves in between don't change the price.
   const isMageTeleport = player.role === 'MAGE' && !!opts.teleport;
   const teleportNumber = isMageTeleport ? getTeleportCount(player.room_id, playerId) + 1 : 0;
-  const staminaCost = isMageTeleport
+  let staminaCost = isMageTeleport
     ? teleportNumber * MAGE_TELEPORT_STAMINA_STEP
     : regionsCrossed * getMovementCost(player.role);
+
+  // Shadowfang: a single armed "free move" waives this move's stamina cost.
+  const freeMove = consumeItemEffect(player.room_id, playerId, 'free_move');
+  if (freeMove) staminaCost = 0;
+
   if (player.stamina < staminaCost) {
     throw new Error(`Not enough stamina (need ${staminaCost})`);
   }

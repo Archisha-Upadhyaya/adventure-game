@@ -26,7 +26,28 @@ export function initRoomState(roomId: string, bossHp: number): void {
     treasureFound: false,
     playerPositions: new Map(),
     teleportCounts: new Map(),
+    pendingItemEffects: new Map(),
   });
+}
+
+/** Arm a one-shot item effect (e.g. "free_move") for a player. */
+export function armItemEffect(roomId: string, playerId: string, effect: string): void {
+  const state = roomStates.get(roomId);
+  if (!state) return;
+  if (!state.pendingItemEffects.has(playerId)) state.pendingItemEffects.set(playerId, new Set());
+  state.pendingItemEffects.get(playerId)!.add(effect);
+}
+
+export function hasItemEffect(roomId: string, playerId: string, effect: string): boolean {
+  return roomStates.get(roomId)?.pendingItemEffects.get(playerId)?.has(effect) ?? false;
+}
+
+/** Consume an armed effect; returns true if it was present (and is now cleared). */
+export function consumeItemEffect(roomId: string, playerId: string, effect: string): boolean {
+  const set = roomStates.get(roomId)?.pendingItemEffects.get(playerId);
+  if (!set || !set.has(effect)) return false;
+  set.delete(effect);
+  return true;
 }
 
 // Tracks once-per-game abilities, keyed by `${playerId}:${ability}`.

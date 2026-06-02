@@ -17,7 +17,7 @@ import {
 } from "./game-engine/room-service";
 import { resolveMovement } from "./game-engine/movement-service";
 import { resolveBossCombat } from "./game-engine/combat-service";
-import { useMysticPotion } from "./game-engine/item-service";
+import { useMysticPotion, useDivineAmulet, useShadowfang } from "./game-engine/item-service";
 import { healerRevive, healerTransferHP } from "./game-engine/healing-service";
 import { checkWinCondition } from "./game-engine/treasure-service";
 import { Role, type RoleId, type Player, type WorldEntity, type RoomEvent } from "@/types/game";
@@ -115,6 +115,30 @@ function narrateAsync(
       }
     })
     .catch(() => {});
+}
+
+/**
+ * Local (hotseat) turn rotation. After a player finishes a turn-consuming action
+ * (move / attack / rest), hand control to the next living player in roster order and
+ * tell the device. No-op for online rooms or when only one player is left standing.
+ */
+function advanceLocalTurn(
+  io: Server,
+  info: { playerId: string; roomId: string },
+  state: { room: { mode?: string }; players: { id: string; hp: number }[] }
+): void {
+  if (state.room.mode !== "local") return;
+  const order = state.players;
+  if (order.length <= 1) return;
+  const curIdx = order.findIndex((p) => p.id === info.playerId);
+  for (let step = 1; step <= order.length; step++) {
+    const cand = order[(curIdx + step + order.length) % order.length];
+    if (cand.hp > 0) {
+      info.playerId = cand.id;
+      io.to(info.roomId).emit("game:local-active", { active_player_id: cand.id });
+      return;
+    }
+  }
 }
 
 export function setupSocketHandlers(io: Server) {
@@ -272,6 +296,12 @@ export function setupSocketHandlers(io: Server) {
         });
 
         io.to(info.roomId).emit("game:state", freshState);
+
+        // Local hotseat: turns rotate automatically — the first player leads off.
+        if (freshState.room.mode === "local" && freshState.players.length > 0) {
+          info.playerId = freshState.players[0].id;
+          io.to(info.roomId).emit("game:local-active", { active_player_id: freshState.players[0].id });
+        }
       } catch (err: any) {
         console.error("Start game error:", err);
         socket.emit("game:error", { message: err.message || "Failed to start game" });
@@ -359,6 +389,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
+        if (!winner) advanceLocalTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -425,6 +456,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
+        if (!winner) advanceLocalTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -491,6 +523,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
+        advanceLocalTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -702,6 +735,14 @@ export function setupSocketHandlers(io: Server) {
               });
             }
           }
+        } else if (data.item_id === "divine_amulet") {
+          const result = await useDivineAmulet(info.playerId);
+          io.to(info.roomId).emit("item-used", { player_id: info.playerId, item_id: "divine_amulet", result });
+          const player = await getPlayer(info.playerId);
+          if (player) io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: player.hp });
+        } else if (data.item_id === "shadowfang") {
+          const result = await useShadowfang(info.playerId);
+          io.to(info.roomId).emit("item-used", { player_id: info.playerId, item_id: "shadowfang", result });
         }
 
         const freshState = await getRoomState(info.roomId);

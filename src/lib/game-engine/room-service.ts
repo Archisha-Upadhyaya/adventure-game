@@ -206,10 +206,10 @@ export async function createLocalRoom(
     inventory: [],
     connected: true,
     socket_id: null,
-    // The rejoin_token column is `uuid NOT NULL`, so every row needs a real UUID.
-    // Only the host's token is the one the device stores and rejoins with; the
-    // other locals get throwaway UUIDs that are never looked up.
-    rejoin_token: i === 0 ? hostToken : crypto.randomUUID(),
+    // Same device → every local player shares ONE rejoin token (the device's).
+    // The device stores just this token; rejoining with it returns the whole team,
+    // so the full roster loads even on a fresh server process.
+    rejoin_token: hostToken,
     is_host: i === 0,
   }));
 
@@ -266,31 +266,37 @@ export async function joinRoom(roomCode: string, username: string, role?: RoleId
 export async function rejoinRoom(rejoinToken: string): Promise<{ room: Room; player: Player } | null> {
   if (!rejoinToken) return null;
 
-  const { data: player, error } = await supabaseAdmin
+  // Online rooms have a unique token per player (one row). Local rooms share one
+  // token across the whole team, so this returns every player on the device.
+  const { data: rows, error } = await supabaseAdmin
     .from("players")
     .select("*, rooms(*)")
-    .eq("rejoin_token", rejoinToken)
-    .single();
+    .eq("rejoin_token", rejoinToken);
 
-  if (error || !player) return null;
+  if (error || !rows || rows.length === 0) return null;
 
-  // Don't allow rejoin if room is finished
-  const room = player.rooms as any;
+  // The session/host player is the token holder; for online it's just the one row.
+  const sorted = [...rows].sort((a: any, b: any) => Number(b.is_host) - Number(a.is_host));
+  const sessionRow: any = sorted[0];
+  const room = sessionRow.rooms as any;
   if (!room || room.status === "finished") return null;
 
-  await supabaseAdmin
-    .from("players")
-    .update({ connected: true })
-    .eq("id", player.id);
+  // Seed cache from every persisted (flushed) row so the full roster resumes in
+  // memory — even on a fresh server process that never saw the create call.
+  let sessionPlayer: Player | null = null;
+  for (const r of sorted as any[]) {
+    const { rooms: _rooms, ...playerRow } = r;
+    const isSession = playerRow.id === sessionRow.id;
+    const cached = cachePlayer({
+      ...(playerRow as Player),
+      connected: isSession ? true : playerRow.connected ?? true,
+    });
+    if (isSession) sessionPlayer = cached;
+  }
 
-  // Seed cache from the persisted (flushed) row so gameplay resumes in memory.
-  const { rooms: _rooms, ...playerRow } = player as any;
-  const cached = cachePlayer({ ...(playerRow as Player), connected: true });
+  await supabaseAdmin.from("players").update({ connected: true }).eq("id", sessionRow.id);
 
-  return {
-    room: room as Room,
-    player: cached,
-  };
+  return { room: room as Room, player: sessionPlayer as Player };
 }
 
 export async function getRoomByCode(roomCode: string): Promise<Room | null> {

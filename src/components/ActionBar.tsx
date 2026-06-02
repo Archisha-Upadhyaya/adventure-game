@@ -46,16 +46,18 @@ const ROLE_ABILITIES: Record<RoleId, AbilitySlot[]> = {
   ],
 };
 
-// Only items with a real, on-demand effect are clickable. Everything else is a
-// passive bonus — shown in the bar but not clickable.
-const ACTIVE_ITEMS = new Set<ItemId>(["mystic_potion"]);
+// Items with a real, on-demand effect are clickable. Everything else is a passive
+// bonus (toxic defense, rerolls, forest healing, auto toxic-absorb) — shown in the
+// bar but applied automatically, never tapped.
+const ACTIVE_ITEMS = new Set<ItemId>(["mystic_potion", "divine_amulet", "shadowfang"]);
 
 /** The hover detail for an item, specific to the holder's role when relevant. */
 function itemHint(itemId: ItemId, role: RoleId | null): string {
   const item = ITEMS[itemId];
   if (!item) return itemId;
   const roleBonus = role ? item.role_bonuses[role] : undefined;
-  return roleBonus ? `${item.name} — ${roleBonus} (your role)` : `${item.name} — ${item.universal_effect}`;
+  const base = roleBonus ? `${item.name} — ${roleBonus} (your role)` : `${item.name} — ${item.universal_effect}`;
+  return `${base} · ${ACTIVE_ITEMS.has(itemId) ? "Tap to use" : "Always on"}`;
 }
 
 function Slot({
