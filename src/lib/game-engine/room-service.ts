@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase";
-import type { Room, Player, WorldEntity, GameStateSnapshot, RoleId, HiddenItem, ToxicRegion, HealingRegion } from "@/types/game";
+import type { Room, RoomMode, Player, WorldEntity, GameStateSnapshot, RoleId, HiddenItem, ToxicRegion, HealingRegion } from "@/types/game";
 import { STARTING_HP, STARTING_STAMINA, BASE_BOSS_HP } from "@/data/game-rules";
 import { generateWorld } from "./world-generator";
 import crypto from "crypto";
@@ -8,13 +8,115 @@ export function generateRoomCode(): string {
   return crypto.randomBytes(3).toString("hex").toUpperCase();
 }
 
-export async function createRoom(hostUsername: string, hostRole?: RoleId): Promise<{ room: Room; player: Player }> {
+/* ------------------------------------------------------------------ *
+ *  Write-behind cache
+ *
+ *  All gameplay state lives in server memory and is the source of truth
+ *  during a session. Mutations update memory immediately and schedule a
+ *  debounced flush to Supabase; reads are served from memory. This keeps
+ *  the hot path (every move/attack/heal) off the database entirely.
+ *  Flushes also happen on player disconnect and game over for durability.
+ * ------------------------------------------------------------------ */
+
+const FLUSH_DEBOUNCE_MS = 4000;
+
+const playerCache = new Map<string, Player>();        // playerId -> Player (full row)
+const roomCache = new Map<string, Room>();            // roomId -> room record
+const roomPlayerIds = new Map<string, Set<string>>(); // roomId -> playerIds
+const worldCache = new Map<string, WorldEntity>();    // roomId -> world entity
+const eventCache = new Map<string, any[]>();          // roomId -> events (capped)
+
+const dirtyPlayers = new Set<string>();               // playerIds pending DB write
+const dirtyWorlds = new Set<string>();                // roomIds with world changes
+const dirtyEvents = new Set<string>();                // roomIds with event changes
+const flushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cachePlayer(p: Player): Player {
+  playerCache.set(p.id, p);
+  if (!roomPlayerIds.has(p.room_id)) roomPlayerIds.set(p.room_id, new Set());
+  roomPlayerIds.get(p.room_id)!.add(p.id);
+  return p;
+}
+
+function scheduleFlush(roomId: string): void {
+  if (flushTimers.has(roomId)) return;
+  flushTimers.set(
+    roomId,
+    setTimeout(() => {
+      flushTimers.delete(roomId);
+      void flushRoom(roomId);
+    }, FLUSH_DEBOUNCE_MS)
+  );
+}
+
+/** Persist all pending changes for a room to Supabase. Safe to call anytime. */
+export async function flushRoom(roomId: string): Promise<void> {
+  const ids = roomPlayerIds.get(roomId);
+  if (ids) {
+    for (const id of ids) {
+      if (!dirtyPlayers.has(id)) continue;
+      const p = playerCache.get(id);
+      if (!p) continue;
+      dirtyPlayers.delete(id);
+      await supabaseAdmin
+        .from("players")
+        .update({
+          hp: p.hp,
+          stamina: p.stamina,
+          inventory: p.inventory,
+          region_id: p.region_id,
+          role: p.role,
+          connected: p.connected,
+          socket_id: p.socket_id,
+          rejoin_token: p.rejoin_token,
+        })
+        .eq("id", id);
+    }
+  }
+
+  if (dirtyWorlds.has(roomId)) {
+    dirtyWorlds.delete(roomId);
+    const w = worldCache.get(roomId);
+    if (w) {
+      await supabaseAdmin
+        .from("world_entities")
+        .update({
+          hidden_items: w.hidden_items,
+          toxic_regions: w.toxic_regions,
+          healing_regions: w.healing_regions,
+        })
+        .eq("room_id", roomId);
+    }
+  }
+
+  if (dirtyEvents.has(roomId)) {
+    dirtyEvents.delete(roomId);
+    const events = eventCache.get(roomId) ?? [];
+    await supabaseAdmin
+      .from("game_state")
+      .upsert({ room_id: roomId, last_move: JSON.stringify(events) })
+      .select();
+  }
+}
+
+/** Drop a room's cached state (after game over / cleanup). Flushes first. */
+export async function evictRoom(roomId: string): Promise<void> {
+  await flushRoom(roomId);
+  const ids = roomPlayerIds.get(roomId);
+  if (ids) for (const id of ids) playerCache.delete(id);
+  roomPlayerIds.delete(roomId);
+  worldCache.delete(roomId);
+  eventCache.delete(roomId);
+  roomCache.delete(roomId);
+}
+
+/** Insert a fresh room (with the given mode) plus its procedurally generated world. */
+async function createRoomAndWorld(mode: RoomMode): Promise<Room> {
   const roomCode = generateRoomCode();
 
-  // Insert room
   const { data: room, error: roomErr } = await supabaseAdmin
     .from("rooms")
-    .insert({ room_code: roomCode, status: "waiting" })
+    .insert({ room_code: roomCode, status: "waiting", mode })
     .select()
     .single();
 
@@ -23,13 +125,12 @@ export async function createRoom(hostUsername: string, hostRole?: RoleId): Promi
   // Generate world with themed procedural placement
   const world = generateWorld();
 
-  // Store world data - hidden_items as array, boss meta in healing_regions _meta key
+  // Store world data. The boss/treasure REGION NUMBERS live in the single integer
+  // `boss` / `treasure` columns. Boss meta lives in the healing_regions _meta key.
   const worldData = {
     room_id: room.id,
-    boss_x: Math.round(world.boss_x),
-    boss_y: Math.round(world.boss_y),
-    treasure_x: Math.round(world.treasure_x),
-    treasure_y: Math.round(world.treasure_y),
+    boss: Number(world.boss_region),
+    treasure: Number(world.treasure_region),
     hidden_items: world.hidden_items,
     toxic_regions: world.toxic_regions,
     healing_regions: {
@@ -38,15 +139,20 @@ export async function createRoom(hostUsername: string, hostRole?: RoleId): Promi
         boss_name: world.boss_name,
         boss_lore: world.boss_lore,
         world_lore: world.world_lore,
+        boss_region: world.boss_region,
+        treasure_region: world.treasure_region,
       },
     },
   };
 
-  const { error: worldErr } = await supabaseAdmin
-    .from("world_entities")
-    .insert(worldData);
-
+  const { error: worldErr } = await supabaseAdmin.from("world_entities").insert(worldData);
   if (worldErr) throw new Error("Failed to create world: " + worldErr?.message);
+
+  return room as Room;
+}
+
+export async function createRoom(hostUsername: string, hostRole?: RoleId, mode: RoomMode = "online"): Promise<{ room: Room; player: Player }> {
+  const room = await createRoomAndWorld(mode);
 
   // Create host player
   const rejoinToken = crypto.randomUUID();
@@ -67,9 +173,59 @@ export async function createRoom(hostUsername: string, hostRole?: RoleId): Promi
     .select()
     .single();
 
-  if (playerErr || !player) throw new Error("Failed to create player: " + playerErr?.message);
+  if (playerErr || !player) {
+    console.error("Player insert error:", playerErr);
+    throw new Error("Failed to create player: " + playerErr?.message);
+  }
 
-  return { room: room as Room, player: { ...player, rejoin_token: rejoinToken } as Player };
+  const hostPlayer = { ...player, rejoin_token: rejoinToken } as Player;
+  cachePlayer(hostPlayer);
+  return { room: room as Room, player: hostPlayer };
+}
+
+/**
+ * Create a local (hotseat) room with every player added up-front from one device.
+ * Only the host carries a rejoin token — that's the single token the device stores
+ * and uses to resume — so rejoin stays a one-row lookup. The other players have no
+ * token; the device controls them all via the host session.
+ */
+export async function createLocalRoom(
+  roster: { username: string; role: RoleId }[]
+): Promise<{ room: Room; players: Player[]; hostToken: string }> {
+  if (roster.length < 1) throw new Error("At least one player is required");
+
+  const room = await createRoomAndWorld("local");
+  const hostToken = crypto.randomUUID();
+
+  const rows = roster.map((p, i) => ({
+    room_id: room.id,
+    username: p.username,
+    role: p.role || null,
+    hp: STARTING_HP,
+    stamina: STARTING_STAMINA,
+    inventory: [],
+    connected: true,
+    socket_id: null,
+    // The rejoin_token column is `uuid NOT NULL`, so every row needs a real UUID.
+    // Only the host's token is the one the device stores and rejoins with; the
+    // other locals get throwaway UUIDs that are never looked up.
+    rejoin_token: i === 0 ? hostToken : crypto.randomUUID(),
+    is_host: i === 0,
+  }));
+
+  const { data: players, error: playerErr } = await supabaseAdmin
+    .from("players")
+    .insert(rows)
+    .select();
+
+  if (playerErr || !players || players.length === 0) {
+    throw new Error("Failed to create local players: " + playerErr?.message);
+  }
+
+  // Keep host first so callers can rely on players[0] being the token holder.
+  const ordered = (players as Player[]).sort((a, b) => Number(b.is_host) - Number(a.is_host));
+  ordered.forEach((p) => cachePlayer(p));
+  return { room: room as Room, players: ordered, hostToken };
 }
 
 export async function joinRoom(roomCode: string, username: string, role?: RoleId): Promise<{ room: Room; player: Player }> {
@@ -102,10 +258,14 @@ export async function joinRoom(roomCode: string, username: string, role?: RoleId
 
   if (playerErr || !player) throw new Error("Failed to join room: " + playerErr?.message);
 
-  return { room: room as Room, player: { ...player, rejoin_token: rejoinToken } as Player };
+  const joinedPlayer = { ...player, rejoin_token: rejoinToken } as Player;
+  cachePlayer(joinedPlayer);
+  return { room: room as Room, player: joinedPlayer };
 }
 
 export async function rejoinRoom(rejoinToken: string): Promise<{ room: Room; player: Player } | null> {
+  if (!rejoinToken) return null;
+
   const { data: player, error } = await supabaseAdmin
     .from("players")
     .select("*, rooms(*)")
@@ -114,14 +274,22 @@ export async function rejoinRoom(rejoinToken: string): Promise<{ room: Room; pla
 
   if (error || !player) return null;
 
+  // Don't allow rejoin if room is finished
+  const room = player.rooms as any;
+  if (!room || room.status === "finished") return null;
+
   await supabaseAdmin
     .from("players")
     .update({ connected: true })
     .eq("id", player.id);
 
+  // Seed cache from the persisted (flushed) row so gameplay resumes in memory.
+  const { rooms: _rooms, ...playerRow } = player as any;
+  const cached = cachePlayer({ ...(playerRow as Player), connected: true });
+
   return {
-    room: player.rooms as Room,
-    player: player as unknown as Player,
+    room: room as Room,
+    player: cached,
   };
 }
 
@@ -137,16 +305,25 @@ export async function getRoomByCode(roomCode: string): Promise<Room | null> {
 }
 
 export async function getRoomPlayers(roomId: string): Promise<Player[]> {
+  // Serve from cache once the room is loaded.
+  const ids = roomPlayerIds.get(roomId);
+  if (ids && ids.size > 0) {
+    return [...ids].map((id) => playerCache.get(id)).filter(Boolean) as Player[];
+  }
+
   const { data, error } = await supabaseAdmin
     .from("players")
     .select("*")
     .eq("room_id", roomId);
 
   if (error || !data) return [];
-  return data as Player[];
+  return (data as Player[]).map(cachePlayer);
 }
 
 export async function getWorldEntities(roomId: string): Promise<WorldEntity | null> {
+  const cached = worldCache.get(roomId);
+  if (cached) return cached;
+
   const { data, error } = await supabaseAdmin
     .from("world_entities")
     .select("*")
@@ -167,38 +344,76 @@ export async function getWorldEntities(roomId: string): Promise<WorldEntity | nu
     try { parsed.healing_regions = JSON.parse(parsed.healing_regions); } catch { parsed.healing_regions = []; }
   }
 
+  // Boss/treasure region numbers: prefer _meta, fall back to the integer columns.
+  const meta = (parsed.healing_regions as any)?._meta || {};
+  parsed.boss_region = String(meta.boss_region ?? parsed.boss);
+  parsed.treasure_region = String(meta.treasure_region ?? parsed.treasure);
+
+  worldCache.set(roomId, parsed as WorldEntity);
   return parsed as WorldEntity;
 }
 
 export async function updateRoomStatus(roomId: string, status: Room["status"]): Promise<void> {
+  const cached = roomCache.get(roomId);
+  if (cached) roomCache.set(roomId, { ...cached, status });
   await supabaseAdmin.from("rooms").update({ status }).eq("id", roomId);
 }
 
 export async function updatePlayer(playerId: string, updates: Partial<Player>): Promise<void> {
-  // Only update columns that exist in the players table
-  const safeUpdates: Record<string, any> = {};
+  // Only persist columns that exist in the players table
+  const safeUpdates: Partial<Player> = {};
   if (updates.username !== undefined) safeUpdates.username = updates.username;
   if (updates.role !== undefined) safeUpdates.role = updates.role;
   if (updates.hp !== undefined) safeUpdates.hp = updates.hp;
   if (updates.stamina !== undefined) safeUpdates.stamina = updates.stamina;
   if (updates.inventory !== undefined) safeUpdates.inventory = updates.inventory;
   if (updates.connected !== undefined) safeUpdates.connected = updates.connected;
+  if (updates.region_id !== undefined) safeUpdates.region_id = updates.region_id;
   if (updates.socket_id !== undefined) safeUpdates.socket_id = updates.socket_id;
+  if (Object.keys(safeUpdates).length === 0) return;
 
-  if (Object.keys(safeUpdates).length > 0) {
-    await supabaseAdmin.from("players").update(safeUpdates).eq("id", playerId);
-  }
+  // Write through to the in-memory cache; persist later on the debounced flush.
+  let player = playerCache.get(playerId);
+  if (!player) player = (await getPlayer(playerId)) ?? undefined;
+  if (!player) return;
+
+  const merged = { ...player, ...safeUpdates } as Player;
+  cachePlayer(merged);
+  dirtyPlayers.add(playerId);
+  scheduleFlush(merged.room_id);
 }
 
 export async function updateWorldEntity(roomId: string, updates: Partial<WorldEntity>): Promise<void> {
-  const safeUpdates: Record<string, any> = {};
-  if (updates.hidden_items !== undefined) safeUpdates.hidden_items = updates.hidden_items;
-  if (updates.toxic_regions !== undefined) safeUpdates.toxic_regions = updates.toxic_regions;
-  if (updates.healing_regions !== undefined) safeUpdates.healing_regions = updates.healing_regions;
+  const world = (await getWorldEntities(roomId)) as any;
+  if (!world) return;
+  if (updates.hidden_items !== undefined) world.hidden_items = updates.hidden_items;
+  if (updates.toxic_regions !== undefined) world.toxic_regions = updates.toxic_regions;
+  if (updates.healing_regions !== undefined) world.healing_regions = updates.healing_regions;
+  worldCache.set(roomId, world);
+  dirtyWorlds.add(roomId);
+  scheduleFlush(roomId);
+}
 
-  if (Object.keys(safeUpdates).length > 0) {
-    await supabaseAdmin.from("world_entities").update(safeUpdates).eq("room_id", roomId);
+async function loadEvents(roomId: string): Promise<any[]> {
+  const cached = eventCache.get(roomId);
+  if (cached) return cached;
+
+  const { data } = await supabaseAdmin
+    .from("game_state")
+    .select("last_move")
+    .eq("room_id", roomId)
+    .maybeSingle();
+
+  let events: any[] = [];
+  if (data?.last_move) {
+    try {
+      events = JSON.parse(data.last_move);
+    } catch {
+      events = [];
+    }
   }
+  eventCache.set(roomId, events);
+  return events;
 }
 
 export async function logEvent(
@@ -208,55 +423,32 @@ export async function logEvent(
   action: string,
   effect: string | null
 ): Promise<void> {
-  // Use game_state table (the actual table in this DB)
-  // Store as JSON in last_move column
-  const entry = JSON.stringify({
+  const events = await loadEvents(roomId);
+  events.push({
     player_id: playerId,
     action_type: actionType,
     action,
     effect,
     timestamp: new Date().toISOString(),
   });
+  // Keep last 50 events in memory
+  if (events.length > 50) eventCache.set(roomId, events.slice(-50));
 
-  // Upsert into game_state
-  const { data: existing } = await supabaseAdmin
-    .from("game_state")
-    .select("last_move")
-    .eq("room_id", roomId)
-    .single();
-
-  let events: any[] = [];
-  if (existing?.last_move) {
-    try {
-      events = JSON.parse(existing.last_move);
-    } catch {
-      events = [];
-    }
-  }
-  events.push(JSON.parse(entry));
-
-  // Keep last 50 events
-  if (events.length > 50) events = events.slice(-50);
-
-  await supabaseAdmin
-    .from("game_state")
-    .upsert({ room_id: roomId, last_move: JSON.stringify(events), impact: effect || "" })
-    .select();
+  dirtyEvents.add(roomId);
+  scheduleFlush(roomId);
 }
 
 export async function getRoomEvents(roomId: string): Promise<any[]> {
-  const { data } = await supabaseAdmin
-    .from("game_state")
-    .select("last_move")
-    .eq("room_id", roomId)
-    .single();
+  return loadEvents(roomId);
+}
 
-  if (!data?.last_move) return [];
-  try {
-    return JSON.parse(data.last_move);
-  } catch {
-    return [];
+export async function clearRoomRejoinTokens(roomId: string): Promise<void> {
+  const ids = roomPlayerIds.get(roomId);
+  if (ids) for (const id of ids) {
+    const p = playerCache.get(id);
+    if (p) cachePlayer({ ...p, rejoin_token: "" });
   }
+  await supabaseAdmin.from("players").update({ rejoin_token: "" }).eq("room_id", roomId);
 }
 
 export async function deleteRoom(roomId: string): Promise<void> {
@@ -264,6 +456,9 @@ export async function deleteRoom(roomId: string): Promise<void> {
 }
 
 export async function getPlayer(playerId: string): Promise<Player | null> {
+  const cached = playerCache.get(playerId);
+  if (cached) return cached;
+
   const { data, error } = await supabaseAdmin
     .from("players")
     .select("*")
@@ -271,7 +466,7 @@ export async function getPlayer(playerId: string): Promise<Player | null> {
     .single();
 
   if (error || !data) return null;
-  return data as Player;
+  return cachePlayer(data as Player);
 }
 
 export async function getWorldEntity(roomId: string): Promise<WorldEntity | null> {
@@ -289,7 +484,11 @@ export async function addRoomEvent(
 }
 
 export async function getRoomState(roomId: string): Promise<GameStateSnapshot> {
-  const { data: room } = await supabaseAdmin.from("rooms").select("*").eq("id", roomId).single();
+  let room = roomCache.get(roomId);
+  if (!room) {
+    const { data } = await supabaseAdmin.from("rooms").select("*").eq("id", roomId).single();
+    if (data) { room = data as Room; roomCache.set(roomId, room); }
+  }
   const players = await getRoomPlayers(roomId);
   const events = await getRoomEvents(roomId);
 
@@ -329,9 +528,16 @@ export async function selectRole(playerId: string, role: RoleId): Promise<boolea
 }
 
 export async function updatePlayerSocketId(playerId: string, socketId: string): Promise<void> {
-  await supabaseAdmin.from("players").update({ socket_id: socketId, connected: true }).eq("id", playerId);
+  await updatePlayer(playerId, { socket_id: socketId, connected: true });
 }
 
 export async function setPlayerDisconnected(socketId: string): Promise<void> {
+  // Find the cached player by socket id and mark them offline.
+  for (const p of playerCache.values()) {
+    if (p.socket_id === socketId) {
+      await updatePlayer(p.id, { connected: false, socket_id: null });
+      return;
+    }
+  }
   await supabaseAdmin.from("players").update({ connected: false, socket_id: null }).eq("socket_id", socketId);
 }

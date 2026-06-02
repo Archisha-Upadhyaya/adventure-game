@@ -1,10 +1,14 @@
 import type { Player, WorldEntity, HealingEffectResult } from '@/types/game';
-import { Role, MAX_HP } from '@/types/game';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getPlayer, addRoomEvent } from './room-service';
-import { getForestHealingBonus, getHealingBonus } from '@/data/game-rules';
+import { Role, MAX_HP, MAX_STAMINA } from '@/types/game';
+import { getPlayer, addRoomEvent, updatePlayer } from './room-service';
+import { isAbilityUsed, markAbilityUsed } from './game-state-store';
+import { HEALER_TEMPLE_BONUS_STAMINA } from '@/data/game-rules';
 import regionsData from '@/data/regions.json';
 
+/**
+ * Healing locations (Camp/Village/Temple/Shrine) restore HP on entry.
+ * Stamina is recovered separately by resting in non-toxic regions.
+ */
 export async function resolveHealing(
   playerId: string,
   regionId: string,
@@ -22,30 +26,26 @@ export async function resolveHealing(
 
   let totalHealing = healingRegion.healing;
 
-  // Check region type for forest bonus
-  const region = await getRegionById(regionId);
-  if (region?.type === 'forest') {
-    totalHealing += getForestHealingBonus(player.role, player.inventory);
+  // Healer + the right relics top up the heal a little.
+  const region = getRegionById(regionId);
+  if (player.role === Role.HEALER && region?.type === 'shrine') {
+    totalHealing += HEALER_TEMPLE_BONUS_STAMINA;
   }
-
-  // Healer bonus with Divine Amulet
-  totalHealing += getHealingBonus(player.role, player.inventory);
+  if (player.role === Role.HEALER && player.inventory.includes('divine_amulet')) {
+    totalHealing += 10;
+  }
 
   const newHp = Math.min(MAX_HP, player.hp + totalHealing);
   const actualHealed = newHp - player.hp;
-
   if (actualHealed <= 0) return null;
 
-  await supabaseAdmin
-    .from('players')
-    .update({ hp: newHp })
-    .eq('id', playerId);
+  await updatePlayer(playerId, { hp: newHp });
 
   await addRoomEvent(
     player.room_id,
     playerId,
     'HEALING',
-    `${player.username} healed in region ${regionId}`,
+    `${player.username} was healed at ${region?.name || regionId}`,
     `Restored ${actualHealed} HP (now ${newHp})`
   );
 
@@ -65,22 +65,13 @@ export async function healerRevive(
   if (!target) return { success: false, message: 'Target not found' };
   if (target.hp > 0) return { success: false, message: 'Target is not dead' };
 
-  // Check if revive already used this game (track via room event)
-  const { data: existingRevives } = await supabaseAdmin
-    .from('room_events')
-    .select('id')
-    .eq('room_id', healer.room_id)
-    .eq('player_id', healerId)
-    .eq('action_type', 'REVIVE');
-
-  if (existingRevives && existingRevives.length > 0) {
+  // Once-per-game gating
+  if (isAbilityUsed(healer.room_id, healerId, 'revive')) {
     return { success: false, message: 'Revive already used this game' };
   }
+  markAbilityUsed(healer.room_id, healerId, 'revive');
 
-  await supabaseAdmin
-    .from('players')
-    .update({ hp: MAX_HP })
-    .eq('id', targetId);
+  await updatePlayer(targetId, { hp: MAX_HP });
 
   await addRoomEvent(
     healer.room_id,
@@ -112,8 +103,8 @@ export async function healerTransferHP(
   const newTargetHp = Math.min(MAX_HP, target.hp + amount);
   const actualTransfer = newTargetHp - target.hp;
 
-  await supabaseAdmin.from('players').update({ hp: newHealerHp }).eq('id', healerId);
-  await supabaseAdmin.from('players').update({ hp: newTargetHp }).eq('id', targetId);
+  await updatePlayer(healerId, { hp: newHealerHp });
+  await updatePlayer(targetId, { hp: newTargetHp });
 
   await addRoomEvent(
     healer.room_id,
@@ -130,20 +121,20 @@ function getRegionById(regionId: string) {
   return regionsData.regions.find((r) => r.id === regionId) ?? null;
 }
 
+/** Stamina a player would recover by resting in the given healing region. */
 export function calculateRegionHealing(
   player: Player,
   region: { id: string; type: string; healing: number },
   healingRegions: { region_id: string; healing: number }[]
 ): number {
-  let healing = region.healing;
+  let restore = region.healing;
   const healingRegion = healingRegions.find((h) => h.region_id === region.id);
-  if (healingRegion) healing += healingRegion.healing;
-  if (player.role === "HUNTER" && region.type === "forest") healing += 5;
-  if (player.inventory.includes("hunters_bow") && region.type === "forest") healing += 5;
-  if (player.role === "HEALER" && player.inventory.includes("divine_amulet")) healing += 10;
-  return healing;
+  if (healingRegion) restore = healingRegion.healing;
+  if (player.role === "HEALER" && region.type === "shrine") restore += HEALER_TEMPLE_BONUS_STAMINA;
+  return restore;
 }
 
-export function applyHealing(player: Player, amount: number): number {
-  return Math.min(MAX_HP, player.hp + amount);
+/** Clamp restored stamina to the max. */
+export function applyStaminaRestore(player: Player, amount: number): number {
+  return Math.min(MAX_STAMINA, player.stamina + amount);
 }

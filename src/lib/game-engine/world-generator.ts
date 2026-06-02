@@ -11,10 +11,8 @@ interface Region {
 }
 
 interface WorldDetails {
-  boss_x: number;
-  boss_y: number;
-  treasure_x: number;
-  treasure_y: number;
+  boss_region: string;
+  treasure_region: string;
   hidden_items: HiddenItem[];
   toxic_regions: ToxicRegion[];
   healing_regions: HealingRegion[];
@@ -182,28 +180,40 @@ function generateHiddenItems(
   return items;
 }
 
-function generateToxicRegions(): ToxicRegion[] {
-  return regions
-    .filter((r) => r.damage.hp > 0)
-    .map((r) => {
-      let effect: ToxicRegion["effect"] = "hp_loss";
-      if (r.damage.itemLoss) effect = "item_loss";
-      if (r.type === "swamp") effect = r.damage.itemLoss ? "item_loss" : "no_healing";
+/**
+ * Mark roughly one third of the map as toxic. Boss, treasure, item and healing
+ * regions are never toxic. Each toxic region gets one of three effects.
+ */
+function generateToxicRegions(excludeIds: Set<string>): ToxicRegion[] {
+  const candidates = regions.filter((r) => !excludeIds.has(r.id));
+  const targetCount = Math.min(candidates.length, Math.round(regions.length / 3));
+  const chosen = shuffle(candidates).slice(0, targetCount);
 
-      return {
-        region_id: r.id,
-        effect,
-        value: r.damage.hp,
-        damage: r.damage.hp,
-        item_loss: r.damage.itemLoss,
-        no_healing: r.type === "swamp" && !r.damage.itemLoss,
-      };
-    });
+  return chosen.map((r) => {
+    // Pick an effect, biased by terrain where it makes sense.
+    let effect: ToxicRegion["effect"] = "hp_loss";
+    const roll = Math.random();
+    if (r.type === "swamp") effect = roll < 0.5 ? "no_healing" : "item_loss";
+    else if (roll < 0.6) effect = "hp_loss";
+    else if (roll < 0.8) effect = "item_loss";
+    else effect = "no_healing";
+
+    const damage = effect === "hp_loss" ? (r.damage.hp > 0 ? r.damage.hp : 10) : effect === "item_loss" ? 5 : 0;
+
+    return {
+      region_id: r.id,
+      effect,
+      value: damage,
+      damage,
+      item_loss: effect === "item_loss",
+      no_healing: effect === "no_healing",
+    };
+  });
 }
 
-function generateHealingRegions(): HealingRegion[] {
+function generateHealingRegions(excludeIds: Set<string>): HealingRegion[] {
   return regions
-    .filter((r) => r.healing > 0)
+    .filter((r) => r.healing > 0 && !excludeIds.has(r.id))
     .map((r) => ({
       region_id: r.id,
       bonus: r.healing,
@@ -236,30 +246,35 @@ function generateWorldLore(bossName: string, bossRegionName: string): string {
 export function generateWorld(): WorldDetails {
   // 1. Place boss
   const boss = generateBoss();
-  const bossCenter = getRegionCenter(boss.regionId);
 
-  // 2. Place treasure
+  // 2. Place treasure (never the boss region)
   const treasureRegionId = generateTreasure(boss.regionId);
-  const treasureCenter = getRegionCenter(treasureRegionId);
 
-  // 3. Place items
+  // 3. Place items (never on boss/treasure regions)
   const hiddenItems = generateHiddenItems(boss.regionId, treasureRegionId);
 
-  // 4. Generate toxic regions
-  const toxicRegions = generateToxicRegions();
+  // 4. Healing regions — boss/treasure/item regions stay safe spots
+  const protectedIds = new Set<string>([
+    boss.regionId,
+    treasureRegionId,
+    ...hiddenItems.map((i) => i.region_id),
+  ]);
+  const healingRegions = generateHealingRegions(protectedIds);
 
-  // 5. Generate healing regions
-  const healingRegions = generateHealingRegions();
+  // 5. Toxic regions — ~1/3 of the map, never on boss/treasure/item/healing regions
+  const toxicExclude = new Set<string>([
+    ...protectedIds,
+    ...healingRegions.map((h) => h.region_id),
+  ]);
+  const toxicRegions = generateToxicRegions(toxicExclude);
 
-  // 6. Generate world lore
+  // 6. World lore
   const bossRegion = regions.find((r) => r.id === boss.regionId);
   const worldLore = generateWorldLore(boss.name, bossRegion?.name || "the unknown");
 
   return {
-    boss_x: bossCenter.x,
-    boss_y: bossCenter.y,
-    treasure_x: treasureCenter.x,
-    treasure_y: treasureCenter.y,
+    boss_region: boss.regionId,
+    treasure_region: treasureRegionId,
     hidden_items: hiddenItems,
     toxic_regions: toxicRegions,
     healing_regions: healingRegions,

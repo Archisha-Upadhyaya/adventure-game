@@ -11,6 +11,9 @@ interface RoomGameState {
   bossDefeated: boolean;
   treasureFound: boolean;
   playerPositions: Map<string, PlayerPosition>; // playerId -> position
+  teleportCounts: Map<string, number>; // playerId -> mage teleports used
+  // Armed one-shot item effects, e.g. "free_move" from Shadowfang. playerId -> effects.
+  pendingItemEffects: Map<string, Set<string>>;
 }
 
 const roomStates = new Map<string, RoomGameState>();
@@ -22,7 +25,82 @@ export function initRoomState(roomId: string, bossHp: number): void {
     bossDefeated: false,
     treasureFound: false,
     playerPositions: new Map(),
+    teleportCounts: new Map(),
   });
+}
+
+// Tracks once-per-game abilities, keyed by `${playerId}:${ability}`.
+const usedAbilities = new Map<string, Set<string>>();
+
+export function isAbilityUsed(roomId: string, playerId: string, ability: string): boolean {
+  return usedAbilities.get(roomId)?.has(`${playerId}:${ability}`) ?? false;
+}
+
+export function markAbilityUsed(roomId: string, playerId: string, ability: string): void {
+  if (!usedAbilities.has(roomId)) usedAbilities.set(roomId, new Set());
+  usedAbilities.get(roomId)!.add(`${playerId}:${ability}`);
+}
+
+export function getTeleportCount(roomId: string, playerId: string): number {
+  return roomStates.get(roomId)?.teleportCounts.get(playerId) ?? 0;
+}
+
+/* --- Move snapshots (Mage Rewind) ------------------------------------ */
+
+export interface MoveSnapshot {
+  hp: number;
+  stamina: number;
+  region_id: string;
+  inventory: string[];
+  hidden_items: any[];
+  // Whether this move was a Mage teleport — so Rewind only refunds the teleport
+  // counter when the undone move actually consumed a teleport step.
+  wasTeleport: boolean;
+}
+
+const moveSnapshots = new Map<string, MoveSnapshot>(); // `${roomId}:${playerId}` -> last pre-move state
+
+export function saveMoveSnapshot(roomId: string, playerId: string, snap: MoveSnapshot): void {
+  moveSnapshots.set(`${roomId}:${playerId}`, snap);
+}
+
+export function popMoveSnapshot(roomId: string, playerId: string): MoveSnapshot | null {
+  const key = `${roomId}:${playerId}`;
+  const snap = moveSnapshots.get(key) ?? null;
+  moveSnapshots.delete(key);
+  return snap;
+}
+
+/* --- Generic ability-use counters (e.g. Navigator divination, max 2) - */
+
+const abilityUseCounts = new Map<string, number>(); // `${roomId}:${playerId}:${ability}` -> count
+
+export function getAbilityUseCount(roomId: string, playerId: string, ability: string): number {
+  return abilityUseCounts.get(`${roomId}:${playerId}:${ability}`) ?? 0;
+}
+
+export function incrementAbilityUseCount(roomId: string, playerId: string, ability: string): number {
+  const key = `${roomId}:${playerId}:${ability}`;
+  const next = (abilityUseCounts.get(key) ?? 0) + 1;
+  abilityUseCounts.set(key, next);
+  return next;
+}
+
+export function incrementTeleportCount(roomId: string, playerId: string): number {
+  const state = roomStates.get(roomId);
+  if (!state) return 0;
+  const next = (state.teleportCounts.get(playerId) ?? 0) + 1;
+  state.teleportCounts.set(playerId, next);
+  return next;
+}
+
+/** Step the Mage's teleport counter back down (used when a move is rewound). */
+export function decrementTeleportCount(roomId: string, playerId: string): number {
+  const state = roomStates.get(roomId);
+  if (!state) return 0;
+  const next = Math.max(0, (state.teleportCounts.get(playerId) ?? 0) - 1);
+  state.teleportCounts.set(playerId, next);
+  return next;
 }
 
 export function getRoomGameState(roomId: string): RoomGameState | null {

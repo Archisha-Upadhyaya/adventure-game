@@ -1,18 +1,11 @@
 import type { Player, WorldEntity } from '@/types/game';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getPlayer, getWorldEntity, addRoomEvent, updateRoomStatus } from './room-service';
+import { getPlayer, getWorldEntity, addRoomEvent, updateRoomStatus, getRoomPlayers } from './room-service';
 import { getPlayerPosition } from './game-state-store';
 import { isBossDefeated, isTreasureFound, setTreasureFound } from './game-state-store';
 import regionsData from '@/data/regions.json';
 
 function getTreasureRegion(worldEntity: WorldEntity): string | null {
-  for (const region of regionsData.regions) {
-    const cx = region.boundings.reduce((sum, p) => sum + p.x, 0) / region.boundings.length;
-    const cy = region.boundings.reduce((sum, p) => sum + p.y, 0) / region.boundings.length;
-    const dist = Math.sqrt((cx - worldEntity.treasure_x) ** 2 + (cy - worldEntity.treasure_y) ** 2);
-    if (dist < 100) return region.id;
-  }
-  return null;
+  return worldEntity.treasure_region || null;
 }
 
 export async function checkTreasure(
@@ -44,18 +37,16 @@ export async function checkTreasure(
   return true;
 }
 
-export async function checkWinCondition(roomId: string): Promise<'players' | 'boss' | null> {
+export async function checkWinCondition(roomId: string): Promise<'WIN' | 'LOSE' | null> {
+  // Heroes win the moment the treasure is claimed (claiming it already requires
+  // the boss to be defeated and the finder to be alive — see checkTreasure).
   if (isBossDefeated(roomId) && isTreasureFound(roomId)) {
-    return 'players';
+    return 'WIN';
   }
 
-  const { data: players } = await supabaseAdmin
-    .from('players')
-    .select('hp')
-    .eq('room_id', roomId);
-
-  if (players && players.length > 0 && players.every((p) => p.hp <= 0)) {
-    return 'boss';
+  const players = await getRoomPlayers(roomId);
+  if (players.length > 0 && players.every((p) => p.hp <= 0)) {
+    return 'LOSE';
   }
 
   return null;

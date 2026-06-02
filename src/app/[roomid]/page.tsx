@@ -2,15 +2,22 @@
 
 import { useState, useEffect, useRef, useCallback, use } from "react";
 import { useSocket } from "@/hooks/useSocket";
+import { useNarratorAudio } from "@/hooks/useNarratorAudio";
+import { Rulebook } from "@/components/Rulebook";
+import { DiceRoller } from "@/components/DiceRoller";
+import { ActionBar } from "@/components/ActionBar";
+import toast, { Toaster } from "react-hot-toast";
 import type {
   Player,
   GameStateSnapshot,
   BossCombatResult,
-  RoomEvent,
   HiddenItem,
+  RoleId,
 } from "@/types/game";
 import { ROLES, ITEMS } from "@/data/game-rules";
 import regionsData from "@/data/regions.json";
+
+const toastStyle = { background: "#27272a", color: "#e4e4e7", border: "1px solid #3f3f46" };
 
 interface Point { x: number; y: number; }
 interface Region {
@@ -25,7 +32,23 @@ const typeColors: Record<string, string> = {
   beach: "#06b6d4", mountains: "#57534e",
 };
 
-const playerColors = ["#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ec4899", "#06b6d4"];
+const roleColors: Record<string, string> = {
+  WARRIOR: "#ef4444",
+  MAGE: "#8b5cf6",
+  HEALER: "#22c55e",
+  ROGUE: "#6b7280",
+  NAVIGATOR: "#3b82f6",
+  HUNTER: "#f59e0b",
+};
+
+function getPlayerColor(player: Player): string {
+  return player.role ? roleColors[player.role] || "#a1a1aa" : "#a1a1aa";
+}
+
+function regionNameById(id: string): string {
+  const r = (regionsData.regions as any[]).find((x) => x.id === id);
+  return r?.name || `Region ${id}`;
+}
 
 export default function RoomPage({ params }: { params: Promise<{ roomid: string }> }) {
   const { roomid } = use(params);
@@ -34,7 +57,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const [gameState, setGameState] = useState<GameStateSnapshot | null>(null);
   const [combatResult, setCombatResult] = useState<BossCombatResult | null>(null);
   const [gameResult, setGameResult] = useState<"WIN" | "LOSE" | null>(null);
-  const [events, setEvents] = useState<RoomEvent[]>([]);
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [username, setUsername] = useState("");
   const [joined, setJoined] = useState(false);
@@ -43,6 +65,48 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
   const [showCombatModal, setShowCombatModal] = useState(false);
   const [useItemChoice, setUseItemChoice] = useState<string | null>(null);
+  const [narratives, setNarratives] = useState<{ text: string; time: number }[]>([]);
+  const [showOverlay, setShowOverlay] = useState(true);
+  const [showRulebook, setShowRulebook] = useState(false);
+  const [needRoll, setNeedRoll] = useState(false);
+  const [startRoll, setStartRoll] = useState<number | null>(null);
+  const [startRegionName, setStartRegionName] = useState<string | null>(null);
+  const [treasureRegion, setTreasureRegion] = useState<string | null>(null);
+  // Local (hotseat) mode: this device controls every player and switches between them.
+  const [localMode, setLocalMode] = useState(false);
+  const [activePlayerId, setActivePlayerId] = useState<string | null>(null);
+  // The player currently rolling for a starting position (local mode runs these in sequence).
+  const [localRoll, setLocalRoll] = useState<
+    { playerId: string; name: string; result: number | null; regionName: string | null } | null
+  >(null);
+  // Mage Teleport toggle — when ON, the controlled Mage's next move(s) teleport.
+  const [teleportActive, setTeleportActive] = useState(false);
+  // Navigator / Rogue interactive ability flows
+  const [surveyOpen, setSurveyOpen] = useState(false);
+  const [scoutItems, setScoutItems] = useState<{ item_id: string }[] | null>(null);
+  const [divineState, setDivineState] = useState<
+    | { step: "choose" }
+    | { step: "guess"; kind: "boss" | "treasure"; hint: string }
+    | null
+  >(null);
+
+  const { speak, enabled: voiceEnabled, setEnabled: setVoiceEnabled, narrating, stopAll } =
+    useNarratorAudio();
+  // Keep a ref so socket callbacks always see the latest narrating state.
+  const narratingRef = useRef(false);
+  useEffect(() => {
+    narratingRef.current = narrating;
+  }, [narrating]);
+
+  // Refs so the (rarely re-registered) socket callbacks see live local-mode state.
+  const localRollRef = useRef(localRoll);
+  useEffect(() => {
+    localRollRef.current = localRoll;
+  }, [localRoll]);
+  const activePlayerIdRef = useRef(activePlayerId);
+  useEffect(() => {
+    activePlayerIdRef.current = activePlayerId;
+  }, [activePlayerId]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -66,51 +130,201 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   // Socket event listeners
   useEffect(() => {
     const cleanups = [
+      on("game:you" as any, (data: { player: Player }) => {
+        // The server tells us which player record is ours on (re)join.
+        setCurrentPlayer(data.player);
+        if (!data.player.region_id) setNeedRoll(true);
+      }),
+      on("game:local-control" as any, (data: { players: Player[]; active_player_id: string }) => {
+        // Local hotseat: this device controls every player; default to the host.
+        setLocalMode(true);
+        setNeedRoll(false);
+        setActivePlayerId(data.active_player_id);
+        const active =
+          data.players.find((p) => p.id === data.active_player_id) ?? data.players[0] ?? null;
+        setCurrentPlayer(active);
+      }),
       on("game:state", (state) => {
         setGameState(state);
-        // Find current player in state
-        if (currentPlayer) {
-          const updated = state.players.find((p) => p.id === currentPlayer.id);
-          if (updated) setCurrentPlayer(updated);
-        }
+        // Keep our own record fresh from the authoritative state.
+        setCurrentPlayer((prev) => {
+          if (!prev) return prev;
+          const updated = state.players.find((p) => p.id === prev.id);
+          return updated ?? prev;
+        });
       }),
       on("game:player-joined", (data) => {
         if (!currentPlayer && data.player.username === username) {
           setCurrentPlayer(data.player);
         }
       }),
-      on("game:event", (event) => setEvents((prev) => [...prev, event])),
+      on("game:need-roll" as any, () => setNeedRoll(true)),
+      on("game:start-roll-result" as any, (data: { player_id: string; roll: number; region_id: string; region_name: string }) => {
+        // Local hotseat: feed the per-player roll sequence and reveal the result.
+        if (localRollRef.current && localRollRef.current.playerId === data.player_id) {
+          setLocalRoll({
+            playerId: data.player_id,
+            name: localRollRef.current.name,
+            result: data.roll,
+            regionName: data.region_name,
+          });
+          setTimeout(() => setLocalRoll(null), 2200);
+          return;
+        }
+        // Online: resolve the current player's id lazily (it may not be set yet on first join).
+        setCurrentPlayer((prev) => {
+          if (prev && prev.id === data.player_id) {
+            setStartRoll(data.roll);
+            setStartRegionName(data.region_name);
+            setTimeout(() => setNeedRoll(false), 2200);
+            return { ...prev, region_id: data.region_id };
+          }
+          return prev;
+        });
+      }),
+      on("game:started" as any, () => {
+        toast("The dice have been cast. The adventure begins!", {
+          icon: "🎲",
+          style: { ...toastStyle, color: "#fbbf24" },
+          duration: 4000,
+        });
+      }),
       on("game:combat-result", (result) => {
         setCombatResult(result);
         setShowCombatModal(true);
+        if (result.damage_target === "boss") {
+          toast(`Boss takes ${result.final_damage} damage!`, {
+            icon: "⚔️",
+            style: { ...toastStyle, color: "#22c55e" },
+          });
+        } else {
+          toast(`Boss hits you for ${result.final_damage}!`, {
+            icon: "🛡️",
+            style: { ...toastStyle, color: "#ef4444" },
+          });
+        }
+        if (result.boss_defeated) {
+          toast("THE BOSS HAS FALLEN!", {
+            icon: "💀",
+            style: { ...toastStyle, color: "#fbbf24" },
+            duration: 5000,
+          });
+        }
       }),
-      on("game:over", (data) => setGameResult(data.winner)),
-      on("game:error", (data) => setError(data.message)),
+      on("game:over", (data) => {
+        setGameResult(data.winner);
+        localStorage.removeItem("rejoin_token");
+        stopAll();
+      }),
+      on("game:error", (data) => {
+        setError(data.message);
+        toast.error(data.message, { style: { ...toastStyle, color: "#ef4444" } });
+      }),
+      on("game:boss-discovered" as any, () => {
+        toast("A dark presence lurks nearby...", {
+          icon: "💀",
+          style: { ...toastStyle, color: "#ef4444", border: "1px solid #7f1d1d" },
+          duration: 5000,
+        });
+      }),
+      on("game:boss-defeated" as any, () => {
+        toast("The treasure's location is revealed!", {
+          icon: "🗺️",
+          style: { ...toastStyle, color: "#fbbf24" },
+          duration: 5000,
+        });
+      }),
+      on("game:treasure-revealed" as any, (data: { region_id: string }) => {
+        setTreasureRegion(data.region_id);
+        toast(`Treasure lies in ${regionNameById(data.region_id)}!`, {
+          icon: "🪙",
+          style: { ...toastStyle, color: "#fbbf24" },
+          duration: 6000,
+        });
+      }),
       on("game:item-found", (data) => {
-        setEvents((prev) => [
-          ...prev,
-          {
-            id: Date.now().toString(),
-            room_id: "",
-            player_id: data.player_id,
-            action_type: "ITEM_FOUND",
-            action: `Found ${ITEMS[data.item_id]?.name || data.item_id}!`,
-            effect: null,
-            created_at: new Date().toISOString(),
-          },
-        ]);
+        const itemName = ITEMS[data.item_id]?.name || data.item_id;
+        toast(`Found ${itemName}!`, { icon: "✨", style: { ...toastStyle, color: "#fbbf24" } });
+      }),
+      on("game:item-lost", (data) => {
+        const itemName = ITEMS[data.item_id]?.name || data.item_id;
+        toast(`Lost ${itemName}!`, { icon: "💢", style: { ...toastStyle, color: "#ef4444" } });
       }),
       on("game:hp-updated", (data) => {
-        if (currentPlayer?.id === data.player_id) {
-          setCurrentPlayer((prev) => (prev ? { ...prev, hp: data.hp } : null));
-        }
+        setCurrentPlayer((prev) => {
+          if (!prev || prev.id !== data.player_id) return prev;
+          const diff = data.hp - prev.hp;
+          if (diff < 0) {
+            toast(`${diff} HP`, { icon: "💔", style: { ...toastStyle, color: "#ef4444" }, duration: 3000 });
+          } else if (diff > 0) {
+            toast(`+${diff} HP`, { icon: "💚", style: { ...toastStyle, color: "#22c55e" }, duration: 3000 });
+          }
+          return { ...prev, hp: data.hp };
+        });
+      }),
+      on("game:stamina-updated" as any, (data: { player_id: string; stamina: number }) => {
+        setCurrentPlayer((prev) => {
+          if (!prev || prev.id !== data.player_id) return prev;
+          const diff = data.stamina - prev.stamina;
+          if (diff < 0) {
+            toast(`${diff} Stamina`, { icon: "👟", style: { ...toastStyle, color: "#60a5fa" }, duration: 2500 });
+          } else if (diff > 0) {
+            toast(`+${diff} Stamina`, { icon: "✨", style: { ...toastStyle, color: "#38bdf8" }, duration: 2500 });
+          }
+          return { ...prev, stamina: data.stamina };
+        });
       }),
       on("rejoin-token" as any, (data: { rejoin_token: string }) => {
         localStorage.setItem("rejoin_token", data.rejoin_token);
       }),
+      on("game:rejoin-failed" as any, () => {
+        localStorage.removeItem("rejoin_token");
+        setJoined(false);
+        setCurrentPlayer(null);
+      }),
+      on("game:narrative" as any, (data: { text: string }) => {
+        if (data.text) {
+          setNarratives((prev) => [...prev.slice(-10), { text: data.text, time: Date.now() }]);
+          speak(data.text);
+        }
+      }),
+      on("ability-used" as any, (data: any) => {
+        const a = data?.ability;
+        if (a === "scout-list") {
+          const items = (data.result?.items ?? []) as { item_id: string }[];
+          if (items.length === 0) {
+            toast("All items have already been found.", { icon: "🔍", style: { ...toastStyle, color: "#a5b4fc" } });
+          } else {
+            setScoutItems(items);
+          }
+        } else if (a === "scout-reveal") {
+          const name = ITEMS[data.result?.item_id as keyof typeof ITEMS]?.name || data.result?.item_id;
+          toast(`${name} lies in ${data.result?.region_name}`, { icon: "🔍", style: { ...toastStyle, color: "#a5b4fc" }, duration: 7000 });
+        } else if (a === "survey-region") {
+          toast(`${data.result?.region_name}: ${data.result?.effect}`, { icon: "🧭", style: { ...toastStyle, color: "#93c5fd" }, duration: 7000 });
+        } else if (a === "divine-hint") {
+          setDivineState({ step: "guess", kind: data.result?.kind, hint: data.result?.hint });
+        } else if (a === "divine-guess") {
+          if (data.result?.correct) {
+            toast(`Divination correct! The ${data.result.kind} is in ${data.result.region_name}.`, { icon: "🔮", style: { ...toastStyle, color: "#fbbf24" }, duration: 7000 });
+          } else {
+            toast(`Wrong guess. Divinations left: ${data.result?.remaining ?? 0}.`, { icon: "🔮", style: { ...toastStyle, color: "#ef4444" }, duration: 5000 });
+          }
+        } else if (a === "rewind") {
+          toast(`Time rewound — back at ${data.result?.region_name}.`, { icon: "⏪", style: { ...toastStyle, color: "#c4b5fd" }, duration: 4000 });
+        } else if (a === "revive") {
+          toast("A fallen hero rises again!", { icon: "✟", style: { ...toastStyle, color: "#fbbf24" } });
+        } else if (a === "transfer-hp") {
+          toast(data.result?.message || "HP transferred to ally", { icon: "➕", style: { ...toastStyle, color: "#34d399" } });
+        }
+      }),
+      on("item-used" as any, (data: any) => {
+        const name = ITEMS[data?.item_id as keyof typeof ITEMS]?.name || data?.item_id;
+        toast(`Used ${name}`, { icon: "🧪", style: { ...toastStyle, color: "#fbbf24" } });
+      }),
     ];
     return () => cleanups.forEach((fn) => fn());
-  }, [on, currentPlayer, username]);
+  }, [on, currentPlayer, username, speak, stopAll]);
 
   // Auto-rejoin
   useEffect(() => {
@@ -135,21 +349,112 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     emit("room:start-game" as any);
   }, [emit]);
 
+  // Toggling the narrator off also tells the server to stop generating narration,
+  // so no requests are sent to Groq while muted.
+  const handleToggleNarrator = useCallback(() => {
+    setVoiceEnabled((v) => {
+      const next = !v;
+      emit("narrator:toggle" as any, { enabled: next });
+      return next;
+    });
+  }, [emit, setVoiceEnabled]);
+
+  const handleRollStart = useCallback(() => {
+    emit("roll-start" as any);
+  }, [emit]);
+
+  // Local hotseat: switch which player this device is controlling.
+  const handleSetActivePlayer = useCallback(
+    (id: string) => {
+      if (id === activePlayerIdRef.current) return;
+      emit("local:set-active" as any, { player_id: id });
+      setActivePlayerId(id);
+      setTeleportActive(false); // toggle is per-controlled-hero
+    },
+    [emit]
+  );
+
+  // Local hotseat: keep the controlled player's record fresh from authoritative state.
+  useEffect(() => {
+    if (!localMode || !activePlayerId || !gameState) return;
+    const p = gameState.players.find((pl) => pl.id === activePlayerId);
+    if (p) setCurrentPlayer(p);
+  }, [localMode, activePlayerId, gameState]);
+
+  // Local hotseat: run the starting-position dice once per player, in sequence.
+  useEffect(() => {
+    if (!localMode || gameState?.room.status !== "waiting" || localRoll) return;
+    const pending = gameState.players.find((p) => !p.region_id);
+    if (!pending) return;
+    // Point the server at this player so their roll lands on them, then prompt.
+    emit("local:set-active" as any, { player_id: pending.id });
+    setActivePlayerId(pending.id);
+    setLocalRoll({ playerId: pending.id, name: pending.username, result: null, regionName: null });
+  }, [localMode, gameState, localRoll, emit]);
+
+  // Block actions until the narrator finishes speaking.
+  const blockedByNarration = useCallback(() => {
+    if (narratingRef.current) {
+      toast("The narrator is speaking…", { icon: "🔮", style: { ...toastStyle, color: "#c4b5fd" }, duration: 1500 });
+      return true;
+    }
+    return false;
+  }, []);
+
   const handleMove = useCallback(
     (regionId: string) => {
       if (!gameState || gameState.room.status !== "playing") return;
-      emit("player-move" as any, { target_region_id: regionId });
+      if (blockedByNarration()) return;
+      const teleport = teleportActive && currentPlayer?.role === "MAGE";
+      emit("player-move" as any, { target_region_id: regionId, teleport });
     },
-    [emit, gameState]
+    [emit, gameState, blockedByNarration, teleportActive, currentPlayer]
   );
 
   const handleAttack = useCallback(() => {
+    if (blockedByNarration()) return;
     emit("boss-attack" as any);
-  }, [emit]);
+  }, [emit, blockedByNarration]);
 
   const handleStay = useCallback(() => {
+    if (blockedByNarration()) return;
     emit("game:stay");
-  }, [emit]);
+  }, [emit, blockedByNarration]);
+
+  const handleUseAbility = useCallback(
+    (ability: string, targetPlayerId?: string, choice?: string) => {
+      if (blockedByNarration()) return;
+      // Teleport is a client-side toggle (no server call): while ON the Mage's
+      // moves teleport for an escalating flat stamina cost.
+      if (ability === "teleport") {
+        setTeleportActive((on) => {
+          const next = !on;
+          toast(next ? "Teleport armed — your next move warps you there." : "Teleport disarmed.", {
+            icon: "✨",
+            style: { ...toastStyle, color: "#c4b5fd" },
+            duration: 2000,
+          });
+          return next;
+        });
+        return;
+      }
+      // Interactive flows open a picker first; the rest fire straight away.
+      if (ability === "survey") {
+        setSurveyOpen(true);
+        return;
+      }
+      if (ability === "divine") {
+        setDivineState({ step: "choose" });
+        return;
+      }
+      if (ability === "scout") {
+        emit("use-ability" as any, { ability: "scout-list" });
+        return;
+      }
+      emit("use-ability" as any, { ability, target_player_id: targetPlayerId, choice });
+    },
+    [emit, blockedByNarration]
+  );
 
   const handleUseItem = useCallback(
     (itemId: string) => {
@@ -157,14 +462,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         setUseItemChoice("mystic_potion");
         return;
       }
-      emit("game:use-item", itemId as any);
+      emit("use-item" as any, { item_id: itemId });
     },
     [emit]
   );
 
   const handleMysticPotionChoice = useCallback(
     (choice: "heal" | "damage") => {
-      emit("game:use-item", "mystic_potion");
+      emit("use-item" as any, { item_id: "mystic_potion", choice });
       setUseItemChoice(null);
     },
     [emit]
@@ -330,36 +635,76 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     });
     ctx.setLineDash([]);
 
+    // Draw treasure chest on the revealed treasure region
+    if (treasureRegion) {
+      const tr = regions.find((r) => r.id === treasureRegion);
+      if (tr) {
+        const cx = tr.boundings.reduce((s, p) => s + p.x, 0) / tr.boundings.length;
+        const cy = tr.boundings.reduce((s, p) => s + p.y, 0) / tr.boundings.length;
+        ctx.save();
+        ctx.translate(cx, cy - 12);
+        // golden glow
+        ctx.shadowColor = "rgba(251,191,36,0.9)";
+        ctx.shadowBlur = 14;
+        // chest body
+        ctx.fillStyle = "#a16207";
+        ctx.strokeStyle = "#fde68a";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-9, -3, 18, 11, 1.5);
+        ctx.fill();
+        ctx.stroke();
+        // chest lid
+        ctx.fillStyle = "#854d0e";
+        ctx.beginPath();
+        ctx.moveTo(-9, -3);
+        ctx.quadraticCurveTo(0, -12, 9, -3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // lock
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(0, 1, 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-1.3, 1, 2.6, 4);
+        ctx.restore();
+      }
+    }
+
     // Draw player tokens
     if (gameState) {
-      gameState.players.forEach((player, i) => {
+      gameState.players.forEach((player) => {
         if (!player.region_id || player.hp <= 0) return;
         const region = regions.find((r) => r.id === player.region_id);
         if (!region) return;
         const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
         const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
-        const color = playerColors[i % playerColors.length];
+        const color = getPlayerColor(player);
 
         const sameRegionPlayers = gameState.players.filter((p) => p.region_id === player.region_id);
         const idx = sameRegionPlayers.findIndex((p) => p.id === player.id);
         const pOffsetX = (idx - (sameRegionPlayers.length - 1) / 2) * 18;
 
-        // Character sprite
         ctx.save();
         ctx.translate(cx + pOffsetX, cy + 10);
+        // Small solid dot in the role's colour, with a dark outline for contrast
         ctx.fillStyle = color;
+        ctx.strokeStyle = "rgba(0,0,0,0.6)";
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.arc(0, 0, 5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
+        // White ring marks the current player's own dot
         if (player.id === currentPlayer?.id) {
           ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, 8, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 8px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(player.username.slice(0, 6), 0, 18);
         ctx.restore();
       });
     }
@@ -374,11 +719,31 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     ctx.fillStyle = "#9ca3af";
     ctx.font = "11px sans-serif";
     ctx.fillText("Click a region to move. Hover for details.", W / 2, 46);
-  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState]);
+  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion]);
 
   useEffect(() => {
     drawMap();
   }, [drawMap]);
+
+  // Celebratory confetti shower on victory.
+  useEffect(() => {
+    if (gameResult !== "WIN") return;
+    let cancelled = false;
+    (async () => {
+      const confetti = (await import("canvas-confetti")).default;
+      const end = Date.now() + 4000;
+      const colors = ["#fbbf24", "#f59e0b", "#fde68a", "#ffffff"];
+      (function frame() {
+        if (cancelled) return;
+        confetti({ particleCount: 4, angle: 60, spread: 55, origin: { x: 0 }, colors });
+        confetti({ particleCount: 4, angle: 120, spread: 55, origin: { x: 1 }, colors });
+        if (Date.now() < end) requestAnimationFrame(frame);
+      })();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [gameResult]);
 
   // Hit detection with proper coordinate transform
   const getRegionAtPoint = useCallback(
@@ -448,28 +813,29 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     [getRegionAtPoint]
   );
 
-  // Win/Lose screen
+  // Win/Lose screen — full-bleed art for the outcome, no combat log.
   if (gameResult) {
+    const isWin = gameResult === "WIN";
     return (
-      <div className="flex flex-col flex-1 items-center justify-center bg-zinc-950 text-zinc-100 p-8">
-        <h1
-          className={`text-6xl font-bold mb-4 ${
-            gameResult === "WIN" ? "text-amber-400" : "text-red-500"
-          }`}
-        >
-          {gameResult === "WIN" ? "VICTORY!" : "DEFEAT"}
-        </h1>
-        <p className="text-zinc-400 text-lg mb-8">
-          {gameResult === "WIN"
-            ? "The Schattenreich has been conquered!"
-            : "All heroes have fallen..."}
-        </p>
-        <div className="w-full max-w-md bg-zinc-900 rounded-lg p-4 max-h-60 overflow-y-auto">
-          {events.map((e, i) => (
-            <p key={i} className="text-sm text-zinc-400 py-1 border-b border-zinc-800">
-              {e.action}
-            </p>
-          ))}
+      <div
+        className="relative flex flex-col flex-1 min-h-screen items-center justify-end text-zinc-100 bg-zinc-950 bg-cover bg-center"
+        style={{ backgroundImage: `url(${isWin ? "/victory.jpg" : "/defeat.jpg"})` }}
+      >
+        {/* Darkening gradient so the text stays legible over the art */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/30" />
+        <div className="relative z-10 flex flex-col items-center text-center px-8 pb-24">
+          <h1
+            className={`text-7xl font-extrabold mb-4 drop-shadow-[0_2px_12px_rgba(0,0,0,0.8)] ${
+              isWin ? "text-amber-400" : "text-red-500"
+            }`}
+          >
+            {isWin ? "VICTORY!" : "DEFEAT"}
+          </h1>
+          <p className="text-zinc-200 text-xl max-w-md drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+            {isWin
+              ? "The Schattenreich has been conquered!"
+              : "All heroes have fallen..."}
+          </p>
         </div>
       </div>
     );
@@ -524,11 +890,35 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     );
   }
 
+  // Everyone has a starting region — used to gate the local "Start Game" button.
+  const allRolled = !!gameState && gameState.players.every((p) => p.region_id);
+
   // Main game view
   return (
-    <div className="flex flex-1 w-full bg-zinc-950 text-zinc-100 font-sans">
-      {/* Map area */}
-      <div ref={containerRef} className="flex-1 relative min-h-0">
+    <div className="relative w-full h-screen bg-zinc-950 text-zinc-100 font-sans overflow-hidden">
+      <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
+
+      {/* Starting-position dice roll (online: just me) */}
+      {needRoll && !localMode && (
+        <DiceRoller result={startRoll} regionName={startRegionName} onRoll={handleRollStart} />
+      )}
+
+      {/* Starting-position dice roll (local hotseat: one player at a time) */}
+      {localMode && localRoll && (
+        <DiceRoller
+          key={localRoll.playerId}
+          playerName={localRoll.name}
+          result={localRoll.result}
+          regionName={localRoll.regionName}
+          onRoll={handleRollStart}
+        />
+      )}
+
+      {/* Rulebook */}
+      {showRulebook && <Rulebook onClose={() => setShowRulebook(false)} />}
+
+      {/* Map fills entire screen */}
+      <div ref={containerRef} className="absolute inset-0">
         <canvas
           ref={canvasRef}
           width={canvasSize.w}
@@ -540,184 +930,205 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         />
       </div>
 
-      {/* Sidebar */}
-      <div className="w-80 flex-shrink-0 p-4 space-y-4 overflow-y-auto">
-        {/* Player HUD */}
-        {currentPlayer && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            <h2 className="text-lg font-bold mb-3">{currentPlayer.username}</h2>
-            <div className="space-y-2">
+      {/* Narrative ticker - bottom center */}
+      {narratives.length > 0 && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 max-w-xl z-30 pointer-events-none">
+          <div className="bg-zinc-900/80 border border-zinc-700 rounded-lg px-5 py-3 backdrop-blur-sm">
+            <p className="text-sm text-amber-300 italic text-center leading-relaxed">
+              {narrating && <span className="mr-1 animate-pulse">🔊</span>}
+              {narratives[narratives.length - 1].text}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Toggle buttons */}
+      <div className={`absolute top-4 z-20 flex gap-2 ${showOverlay ? "left-[22rem]" : "left-4"}`}>
+        <button
+          onClick={() => setShowOverlay((v) => !v)}
+          className="w-8 h-8 bg-zinc-900/80 border border-zinc-700 rounded flex items-center justify-center text-zinc-400 hover:text-white hover:border-zinc-500 transition-colors text-sm"
+          title={showOverlay ? "Hide panel" : "Show panel"}
+        >
+          {showOverlay ? "✕" : "☰"}
+        </button>
+        <button
+          onClick={() => setShowRulebook(true)}
+          className="w-8 h-8 bg-zinc-900/80 border border-zinc-700 rounded flex items-center justify-center text-zinc-400 hover:text-amber-300 hover:border-zinc-500 transition-colors text-sm"
+          title="Open rulebook"
+        >
+          📖
+        </button>
+        <button
+          onClick={handleToggleNarrator}
+          className="w-8 h-8 bg-zinc-900/80 border border-zinc-700 rounded flex items-center justify-center text-zinc-400 hover:text-white hover:border-zinc-500 transition-colors text-sm"
+          title={voiceEnabled ? "Mute narrator" : "Enable narrator"}
+        >
+          {voiceEnabled ? "🔊" : "🔇"}
+        </button>
+      </div>
+
+      {/* Overlay panel - top left, toggleable */}
+      {showOverlay && (
+        <div className="absolute top-4 left-4 w-80 max-h-[calc(100vh-2rem)] overflow-y-auto z-10 bg-zinc-900/60 backdrop-blur-md rounded-lg border border-zinc-700/60 p-3 space-y-3">
+        {/* Player HUD — translucent hero stats. Hidden in local mode (the party
+            table covers every player; stacking a bar per hero gets noisy). */}
+        {currentPlayer && !localMode && (
+          <div className="bg-zinc-800/40 backdrop-blur-sm rounded-lg p-4 border border-zinc-700/40">
+            <div className="flex items-center gap-2 mb-3">
+              <span
+                className="inline-block w-3 h-3 rounded-full"
+                style={{ backgroundColor: getPlayerColor(currentPlayer) }}
+              />
+              <h2 className="text-lg font-bold">{currentPlayer.username}</h2>
+              <span className="text-xs text-zinc-400 ml-auto">
+                {currentPlayer.role ? ROLES[currentPlayer.role]?.name : "No role"}
+              </span>
+            </div>
+            <div className="space-y-2.5">
               <div>
                 <div className="flex justify-between text-sm mb-1">
-                  <span className="text-zinc-400">HP</span>
+                  <span className="text-zinc-400">❤️ HP</span>
                   <span className="text-red-400">{currentPlayer.hp}/100</span>
                 </div>
-                <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
+                <div className="h-2 bg-zinc-900/70 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-red-500 transition-all"
-                    style={{ width: `${currentPlayer.hp}%` }}
+                    style={{ width: `${Math.max(0, currentPlayer.hp)}%` }}
                   />
                 </div>
               </div>
-              <div className="text-sm text-zinc-400">
-                Role:{" "}
-                <span className="text-zinc-200">
-                  {currentPlayer.role ? ROLES[currentPlayer.role]?.name : "None"}
-                </span>
+              <div>
+                <div className="flex justify-between text-sm mb-1">
+                  <span className="text-zinc-400">👟 Stamina</span>
+                  <span className="text-sky-400">{currentPlayer.stamina}/100</span>
+                </div>
+                <div className="h-2 bg-zinc-900/70 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-sky-500 transition-all"
+                    style={{ width: `${Math.max(0, currentPlayer.stamina)}%` }}
+                  />
+                </div>
               </div>
-              <div className="text-sm text-zinc-400">
-                Region:{" "}
-                <span className="text-zinc-200">
-                  {regions.find((r) => r.id === currentPlayer.region_id)?.name ||
-                    "Unknown"}
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Inventory */}
-        {currentPlayer && currentPlayer.inventory.length > 0 && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">Inventory</h3>
-            <div className="space-y-1">
-              {currentPlayer.inventory.map((itemId, i) => {
-                const item = ITEMS[itemId];
-                return (
-                  <button
-                    key={`${itemId}-${i}`}
-                    onClick={() => handleUseItem(itemId)}
-                    className="w-full text-left px-3 py-2 rounded bg-zinc-800 hover:bg-zinc-700 text-sm transition-colors"
-                  >
-                    <span className="font-medium">{item?.name || itemId}</span>
-                    <span className="text-zinc-500 text-xs block">
-                      {item?.universal_effect}
-                    </span>
-                  </button>
-                );
-              })}
             </div>
           </div>
         )}
 
         {/* Start game (host) / waiting (others) */}
         {gameState?.room.status === "waiting" && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            {gameState.players.length < 2 && (
-              <p className="text-zinc-400 text-sm mb-3">Waiting for other players to join...</p>
+          <div className="bg-zinc-800/50 rounded-lg p-4">
+            {localMode ? (
+              // Local: everyone is on this device; just wait for all rolls, then start.
+              !allRolled ? (
+                <p className="text-zinc-400 text-sm">Each hero rolls for their starting position…</p>
+              ) : (
+                <button
+                  onClick={handleStartGame}
+                  className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg transition-colors"
+                >
+                  Start Game
+                </button>
+              )
+            ) : (
+              <>
+                {gameState.players.length < 2 && (
+                  <p className="text-zinc-400 text-sm mb-3">Waiting for other players to join...</p>
+                )}
+                <button
+                  onClick={handleStartGame}
+                  className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg transition-colors"
+                >
+                  {gameState.players.length >= 2 ? "Start Game" : "Start Solo"}
+                </button>
+              </>
             )}
-            <button
-              onClick={handleStartGame}
-              className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg transition-colors"
-            >
-              {gameState.players.length >= 2 ? "Start Game" : "Start Solo"}
-            </button>
             <p className="text-zinc-500 text-xs mt-2">Room: <span className="font-mono">{gameState.room.room_code}</span></p>
           </div>
         )}
 
         {/* Actions */}
         {gameState?.room.status === "playing" && currentPlayer && currentPlayer.hp > 0 && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">Actions</h3>
+          <div className="bg-zinc-800/40 backdrop-blur-sm rounded-lg p-4 border border-zinc-700/40">
+            <h3 className="font-semibold mb-2">
+              Actions
+              {localMode && (
+                <span className="ml-2 text-xs font-normal text-amber-300">
+                  · {currentPlayer.username}
+                  <span className="text-zinc-500"> ({currentPlayer.hp} HP · {currentPlayer.stamina} Stam)</span>
+                </span>
+              )}
+            </h3>
             <div className="space-y-2">
               <button
                 onClick={handleAttack}
                 className="w-full py-2 px-4 bg-red-600/20 hover:bg-red-600/40 border border-red-600/30 rounded text-red-400 text-sm font-medium transition-colors"
               >
-                Attack Boss
+                ⚔️ Attack Boss
               </button>
               <button
                 onClick={handleStay}
-                className="w-full py-2 px-4 bg-green-600/20 hover:bg-green-600/40 border border-green-600/30 rounded text-green-400 text-sm font-medium transition-colors"
+                className="w-full py-2 px-4 bg-sky-600/20 hover:bg-sky-600/40 border border-sky-600/30 rounded text-sky-400 text-sm font-medium transition-colors"
               >
-                Stay & Heal
+                💤 Rest (+stamina)
               </button>
             </div>
           </div>
         )}
 
-        {/* Players list */}
+        {/* Players table */}
         {gameState && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">Players</h3>
-            <div className="space-y-2">
-              {gameState.players.map((p, i) => (
-                <div
-                  key={p.id}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <span
-                    className="w-3 h-3 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: playerColors[i % playerColors.length] }}
-                  />
-                  <span className={p.hp <= 0 ? "text-red-500 line-through" : ""}>
-                    {p.username}
-                  </span>
-                  <span className="text-zinc-600 text-xs">
-                    {p.role ? ROLES[p.role]?.name : ""}
-                  </span>
-                  <span className="ml-auto text-xs text-zinc-500">{p.hp} HP</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Event log */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <h3 className="font-semibold mb-2">Event Log</h3>
-          <div className="space-y-1 max-h-48 overflow-y-auto">
-            {events.slice(-15).map((e, i) => (
-              <p key={i} className="text-xs text-zinc-400">
-                {e.action}
-              </p>
-            ))}
-            {events.length === 0 && (
-              <p className="text-xs text-zinc-600">No events yet</p>
-            )}
-          </div>
-        </div>
-
-        {/* Region info */}
-        {selectedRegion && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">{selectedRegion.name}</h3>
-            <div className="space-y-1 text-sm text-zinc-400">
-              <p>
-                Type:{" "}
-                <span style={{ color: typeColors[selectedRegion.type] }}>
-                  {selectedRegion.type}
-                </span>
-              </p>
-              <p>
-                Healing:{" "}
-                <span
-                  className={
-                    selectedRegion.healing > 0 ? "text-green-400" : "text-zinc-600"
-                  }
-                >
-                  {selectedRegion.healing > 0
-                    ? `+${selectedRegion.healing} HP`
-                    : "None"}
-                </span>
-              </p>
-              <p>
-                Damage:{" "}
-                <span
-                  className={
-                    selectedRegion.damage.hp > 0 ? "text-red-400" : "text-zinc-600"
-                  }
-                >
-                  {selectedRegion.damage.hp > 0
-                    ? `-${selectedRegion.damage.hp} HP`
-                    : "None"}
-                </span>
-              </p>
-              {selectedRegion.damage.itemLoss && (
-                <p className="text-red-400">May steal items!</p>
+          <div className="bg-zinc-800/50 rounded-lg p-4">
+            <div className="mb-2 flex items-baseline justify-between">
+              <h3 className="font-semibold">Party</h3>
+              {localMode && (
+                <span className="text-[10px] text-zinc-500">Tap a hero to take their turn</span>
               )}
             </div>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-zinc-500 text-xs">
+                  <th className="text-left pb-1"></th>
+                  <th className="text-left pb-1">Hero</th>
+                  <th className="text-right pb-1">HP</th>
+                  <th className="text-right pb-1">Stam</th>
+                </tr>
+              </thead>
+              <tbody>
+                {gameState.players.map((p) => {
+                  const isActive = localMode && p.id === activePlayerId;
+                  return (
+                    <tr
+                      key={p.id}
+                      onClick={localMode ? () => handleSetActivePlayer(p.id) : undefined}
+                      className={`${p.hp <= 0 ? "opacity-40" : ""} ${
+                        localMode ? "cursor-pointer transition-colors" : ""
+                      } ${isActive ? "bg-amber-500/15" : localMode ? "hover:bg-zinc-700/40" : ""}`}
+                    >
+                      <td className="py-0.5 pl-1">
+                        <span
+                          className="inline-block w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: getPlayerColor(p) }}
+                        />
+                      </td>
+                      <td className="py-0.5">
+                        {isActive && <span className="mr-1 text-amber-400">▶</span>}
+                        <span className={p.hp <= 0 ? "line-through text-red-500" : isActive ? "font-semibold text-amber-200" : ""}>
+                          {p.username}
+                        </span>
+                        <span className="text-zinc-600 text-xs ml-1">
+                          {p.role ? ROLES[p.role]?.name : ""}
+                        </span>
+                      </td>
+                      <td className={`text-right py-0.5 ${p.hp <= 30 ? "text-red-400" : p.hp <= 60 ? "text-amber-400" : "text-green-400"}`}>
+                        {p.hp}
+                      </td>
+                      <td className="text-right py-0.5 pr-1 text-zinc-400">
+                        {p.stamina}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
 
@@ -726,55 +1137,76 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
             <p className="text-red-400 text-sm">{error}</p>
           </div>
         )}
-      </div>
+        </div>
+      )}
+
+      {/* Floating abilities + inventory bar */}
+      {gameState?.room.status === "playing" && currentPlayer && (
+        <ActionBar
+          player={currentPlayer}
+          players={gameState.players}
+          disabled={narrating}
+          teleportActive={teleportActive}
+          onUseAbility={handleUseAbility}
+          onUseItem={(itemId) => handleUseItem(itemId)}
+          scoutItems={scoutItems}
+          onScoutReveal={(itemId) => {
+            emit("use-ability" as any, { ability: "scout-reveal", choice: itemId });
+            setScoutItems(null);
+          }}
+          onScoutCancel={() => setScoutItems(null)}
+        />
+      )}
 
       {/* Combat modal */}
       {showCombatModal && combatResult && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-md w-full mx-4">
-            <h2 className="text-2xl font-bold text-center mb-4">Combat!</h2>
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-zinc-900/80 backdrop-blur-md border border-zinc-700 rounded-xl p-6 max-w-md w-full mx-4">
+            <h2 className="text-2xl font-bold text-center mb-4">⚔️ Dice Clash!</h2>
             <div className="flex justify-around mb-4">
               <div className="text-center">
-                <p className="text-zinc-400 text-sm">Hero</p>
-                <p className="text-4xl font-bold text-amber-400">
+                <p className="text-zinc-400 text-sm">Hero Roll</p>
+                <p className={`text-4xl font-bold ${combatResult.damage_target === "boss" ? "text-amber-400" : "text-zinc-500"}`}>
                   {combatResult.hero_roll}
                 </p>
               </div>
-              <div className="text-center self-center text-2xl text-zinc-600">
-                vs
-              </div>
+              <div className="text-center self-center text-2xl text-zinc-600">vs</div>
               <div className="text-center">
-                <p className="text-zinc-400 text-sm">Boss</p>
-                <p className="text-4xl font-bold text-red-400">
+                <p className="text-zinc-400 text-sm">Boss Roll</p>
+                <p className={`text-4xl font-bold ${combatResult.damage_target === "hero" ? "text-red-400" : "text-zinc-500"}`}>
                   {combatResult.boss_roll}
                 </p>
               </div>
             </div>
             <div className="text-center mb-4">
-              {combatResult.final_damage > 0 ? (
+              {combatResult.damage_target === "boss" ? (
                 <p className="text-green-400 text-lg">
-                  Dealt {combatResult.final_damage} damage to boss!
+                  Hero wins! Dealt {combatResult.final_damage} damage to the boss.
                 </p>
               ) : (
-                <p className="text-zinc-400">No damage dealt</p>
-              )}
-              {combatResult.hero_modifiers.length > 0 && (
-                <p className="text-xs text-zinc-500 mt-1">
-                  {combatResult.hero_modifiers.join(", ")}
+                <p className="text-red-400 text-lg">
+                  Boss wins! You took {combatResult.final_damage} damage.
                 </p>
               )}
-              <p className="text-sm text-zinc-500 mt-1">
-                Boss HP: {combatResult.boss_hp_remaining}
+              <p className="text-xs text-zinc-500 mt-1">
+                Difference {combatResult.raw_damage}
+                {combatResult.hero_modifiers.length > 0 && ` · ${combatResult.hero_modifiers.join(", ")}`}
               </p>
+              <div className="flex justify-center gap-6 mt-2 text-sm">
+                <span className="text-zinc-400">
+                  Boss HP: <span className="text-red-300">{combatResult.boss_hp_remaining}</span>
+                </span>
+                <span className="text-zinc-400">
+                  Your HP: <span className="text-green-300">{combatResult.player_hp_remaining}</span>
+                </span>
+              </div>
               {combatResult.boss_defeated && (
-                <p className="text-amber-400 font-bold text-xl mt-2">
-                  BOSS DEFEATED!
-                </p>
+                <p className="text-amber-400 font-bold text-xl mt-2">BOSS DEFEATED!</p>
               )}
             </div>
             <button
               onClick={() => setShowCombatModal(false)}
-              className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-colors"
+              className="w-full py-2 bg-zinc-800/80 hover:bg-zinc-700 rounded-lg transition-colors"
             >
               Close
             </button>
@@ -808,6 +1240,85 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                 Cancel
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Navigator Survey — pick a region to learn its effect */}
+      {surveyOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-6">
+            <h2 className="mb-1 text-center text-xl font-bold">🧭 Survey a Region</h2>
+            <p className="mb-4 text-center text-sm text-zinc-400">Pick any region to learn its effect (uses your turn, no movement):</p>
+            <div className="grid grid-cols-2 gap-2 overflow-y-auto">
+              {regions.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => {
+                    emit("use-ability" as any, { ability: "survey-region", choice: r.id });
+                    setSurveyOpen(false);
+                  }}
+                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-xs transition-colors hover:bg-zinc-700"
+                >
+                  {r.name}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setSurveyOpen(false)} className="mt-3 py-2 text-sm text-zinc-500 hover:text-zinc-300">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Navigator Divine — choose boss/treasure, get a hint, then guess the region */}
+      {divineState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-zinc-700 bg-zinc-900 p-6">
+            <h2 className="mb-1 text-center text-xl font-bold">🔮 Divine</h2>
+            {divineState.step === "choose" ? (
+              <>
+                <p className="mb-4 text-center text-sm text-zinc-400">What do you seek? You'll get a hint, then one guess (twice per game).</p>
+                <div className="space-y-2">
+                  <button
+                    onClick={() => emit("use-ability" as any, { ability: "divine-hint", choice: "boss" })}
+                    className="w-full rounded-lg border border-red-700/40 bg-red-600/15 px-3 py-2 text-red-300 transition-colors hover:bg-red-600/30"
+                  >
+                    💀 Boss location
+                  </button>
+                  <button
+                    onClick={() => emit("use-ability" as any, { ability: "divine-hint", choice: "treasure" })}
+                    className="w-full rounded-lg border border-amber-700/40 bg-amber-600/15 px-3 py-2 text-amber-300 transition-colors hover:bg-amber-600/30"
+                  >
+                    🪙 Treasure location
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mb-2 rounded-lg border border-zinc-700 bg-zinc-800/60 px-3 py-2 text-center text-sm italic text-amber-200">
+                  {divineState.hint}
+                </p>
+                <p className="mb-3 text-center text-sm text-zinc-400">Now guess the {divineState.kind}'s region:</p>
+                <div className="grid grid-cols-2 gap-2 overflow-y-auto">
+                  {regions.map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => {
+                        emit("use-ability" as any, { ability: "divine-guess", choice: `${divineState.kind}:${r.id}` });
+                        setDivineState(null);
+                      }}
+                      className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-left text-xs transition-colors hover:bg-zinc-700"
+                    >
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            <button onClick={() => setDivineState(null)} className="mt-3 py-2 text-sm text-zinc-500 hover:text-zinc-300">
+              Cancel
+            </button>
           </div>
         </div>
       )}

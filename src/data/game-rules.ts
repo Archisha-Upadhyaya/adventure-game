@@ -4,18 +4,29 @@ export const STARTING_HP = 100;
 export const STARTING_STAMINA = 100;
 export const MOVEMENT_COST_DEFAULT = 5;
 export const MOVEMENT_COST_ROGUE = 3;
+export const REST_STAMINA_RESTORE = 5;
 export const BASE_BOSS_HP = 200;
 export const BOSS_BASE_DAMAGE = 15;
-export const MAX_INVENTORY_SIZE = 4;
+export const MAX_INVENTORY_SIZE = 3;
 
-export const MAGE_TELEPORT_COSTS = [5, 10, 15];
+// Mage "Teleport": each move costs a flat stamina amount regardless of how many
+// regions are crossed, and that cost grows by this step every move (5, 10, 15, ...).
+export const MAGE_TELEPORT_STAMINA_STEP = 5;
 export const HEALER_EXTRA_HEALING = 10;
+export const HEALER_TEMPLE_BONUS_STAMINA = 10;
 export const WARRIOR_BOSS_ROLL_BONUS = 1;
 export const WARRIOR_TOXIC_DAMAGE_REDUCTION = 0.5;
-export const DICE_SIDES = 20;
+export const TITAN_BLADE_TOXIC_DEFENSE = 3;
+// Boss combat uses a standard six-sided die for both sides
+export const DICE_SIDES = 6;
 
 export function getMovementCost(role: RoleId): number {
   return role === "ROGUE" ? MOVEMENT_COST_ROGUE : MOVEMENT_COST_DEFAULT;
+}
+
+/** Base damage per role, used as the Hero Base Damage in boss combat. */
+export function getRoleBaseDamage(role: RoleId): number {
+  return ROLES[role]?.base_damage ?? 0;
 }
 
 export function hasAncientShield(inventory: ItemId[]): boolean {
@@ -39,15 +50,24 @@ export function getToxicDamageReduction(role: RoleId, damage: number): number {
   return damage;
 }
 
+/** Extra toxic-region defense (flat HP reduction) from items, for non-warrior roles. */
+export function getToxicItemDefense(role: RoleId, inventory: ItemId[]): number {
+  let defense = 0;
+  // Titan Blade: non-warriors gain +3 toxic-region defense
+  if (role !== "WARRIOR" && inventory.includes("titan_blade")) defense += TITAN_BLADE_TOXIC_DEFENSE;
+  return defense;
+}
+
 export function getBossRollBonus(role: RoleId): number {
   return role === "WARRIOR" ? WARRIOR_BOSS_ROLL_BONUS : 0;
 }
 
 export function getItemBonusDamage(role: RoleId, inventory: ItemId[]): number {
   let bonus = 0;
-  if (inventory.includes("titan_blade")) bonus += 2;
+  // Titan Blade only boosts boss damage for the Warrior
   if (role === "WARRIOR" && inventory.includes("titan_blade")) bonus += 5;
-  if (inventory.includes("hunters_bow") && role === "HUNTER") bonus += 5;
+  // Hunter's Bow only boosts the Hunter's adjacent boss attacks
+  if (role === "HUNTER" && inventory.includes("hunters_bow")) bonus += 5;
   return bonus;
 }
 
@@ -67,43 +87,44 @@ export const ROLES: Record<RoleId, RoleConfig> = {
   WARRIOR: {
     id: "WARRIOR",
     name: "Warrior",
-    base_damage: 12,
-    description: "Tanky fighter with boss combat bonus and toxic resistance.",
+    base_damage: 10,
+    description: "Tanky fighter. +1 to Boss Battle rolls and reduced toxic damage.",
     abilities: ["boss_roll_bonus", "reduced_toxic_damage"],
   },
   MAGE: {
     id: "MAGE",
     name: "Mage",
-    base_damage: 8,
-    description: "Arcane caster with teleportation and reroll ability.",
-    abilities: ["reroll", "teleport"],
+    base_damage: 9,
+    description:
+      "Arcane caster. Activate Teleport to move any distance for a flat stamina toll that climbs 5/10/15… per teleport used. Can rewind the last move and reroll.",
+    abilities: ["teleport", "rewind", "reroll"],
   },
   HEALER: {
     id: "HEALER",
     name: "Healer",
-    base_damage: 6,
-    description: "Support with enhanced healing, revive, and HP transfer.",
+    base_damage: 5,
+    description: "Support. +10 Temple stamina, one full heal/revive, and HP transfer.",
     abilities: ["extra_temple_healing", "revive", "transfer_hp"],
   },
   ROGUE: {
     id: "ROGUE",
     name: "Rogue",
-    base_damage: 10,
-    description: "Agile scout with reduced movement cost and item peek.",
+    base_damage: 7,
+    description: "Agile scout. Movement costs only 3 stamina; reveal one hidden item.",
     abilities: ["reduced_movement_cost", "peek_hidden_item"],
   },
   NAVIGATOR: {
     id: "NAVIGATOR",
     name: "Navigator",
-    base_damage: 7,
-    description: "Pathfinder with route safety checks and location reveal.",
+    base_damage: 6,
+    description: "Pathfinder. Ask whether a route is safe; reveal one nearby location.",
     abilities: ["ask_safe_route", "reveal_nearby_location"],
   },
   HUNTER: {
     id: "HUNTER",
     name: "Hunter",
-    base_damage: 9,
-    description: "Ranger with ranged boss attacks and forest healing.",
+    base_damage: 8,
+    description: "Ranger. Attack the Boss from adjacent tiles; Forest heals teammates.",
     abilities: ["adjacent_boss_attack", "forest_healing"],
   },
 };
@@ -122,7 +143,7 @@ export const ITEMS: Record<ItemId, ItemConfig> = {
     name: "Titan Blade",
     description: "A massive sword forged in volcanic fire.",
     role_bonuses: { WARRIOR: "+5 boss damage" },
-    universal_effect: "+2 toxic defense",
+    universal_effect: "+3 toxic region defense",
   },
   arcane_staff: {
     id: "arcane_staff",

@@ -1,7 +1,8 @@
-import type { Player, BossCombatResult, WorldEntity, RoleId } from '@/types/game';
-import { DICE_SIDES, getBossRollBonus, getItemBonusDamage, hasRerollAbility } from '@/data/game-rules';
+import type { Player, BossCombatResult, WorldEntity } from '@/types/game';
+import { DICE_SIDES, getBossRollBonus, getItemBonusDamage, getRoleBaseDamage, hasRerollAbility } from '@/data/game-rules';
 import { getPlayer, getWorldEntity, addRoomEvent, updatePlayer } from './room-service';
 import { getPlayerPosition, getBossHp, setBossHp, isBossDefeated } from './game-state-store';
+import { getNeighbors } from './movement';
 import regionsData from '@/data/regions.json';
 
 function rollDice(): number {
@@ -25,13 +26,7 @@ function distanceBetween(r1: string, r2: string): number {
 }
 
 function getBossRegion(worldEntity: WorldEntity): string | null {
-  for (const region of regionsData.regions) {
-    const cx = region.boundings.reduce((sum, p) => sum + p.x, 0) / region.boundings.length;
-    const cy = region.boundings.reduce((sum, p) => sum + p.y, 0) / region.boundings.length;
-    const dist = Math.sqrt((cx - worldEntity.boss_x) ** 2 + (cy - worldEntity.boss_y) ** 2);
-    if (dist < 100) return region.id;
-  }
-  return null;
+  return worldEntity.boss_region || null;
 }
 
 export async function checkBossProximity(
@@ -87,92 +82,99 @@ export async function resolveBossCombat(
   if (!worldEntity) throw new Error('World entity not found');
   if (isBossDefeated(player.room_id)) throw new Error('Boss already defeated');
 
-  // Check player is at boss location
+  // Check player is at the boss location. The Hunter is a ranged attacker and may
+  // strike the boss from any region adjacent to it.
   const playerRegion = getPlayerPosition(player.room_id, playerId);
   const bossRegion = getBossRegion(worldEntity);
-  if (!bossRegion || playerRegion !== bossRegion) {
+  if (!bossRegion) throw new Error('Boss location unknown');
+  const atBoss = playerRegion === bossRegion;
+  const hunterInRange =
+    player.role === 'HUNTER' && !!playerRegion && getNeighbors(bossRegion).includes(playerRegion);
+  if (!atBoss && !hunterInRange) {
     throw new Error('Player is not at boss location');
   }
 
   const heroModifiers: string[] = [];
 
-  let heroRoll = rollDice();
+  // The die itself is always 1-6. The Warrior's +1 is a modifier applied to the
+  // *total* used for the clash — it never makes the die face show a 7.
+  let heroDie = rollDice();
   const warriorBonus = getBossRollBonus(player.role);
-  if (warriorBonus > 0) {
-    heroRoll += warriorBonus;
-    heroModifiers.push(`Warrior +${warriorBonus}`);
-  }
+  if (warriorBonus > 0) heroModifiers.push(`Warrior +${warriorBonus}`);
 
-  let bossRoll = rollDice();
+  const bossRoll = rollDice();
 
-  let damage = Math.abs(heroRoll - bossRoll);
-
-  const itemBonus = getItemBonusDamage(player.role, player.inventory as any);
-  if (itemBonus > 0) {
-    damage += itemBonus;
-    heroModifiers.push(`Item +${itemBonus}`);
-  }
-
-  const baseDamage = getRoleBaseDamage(player.role);
-  damage += baseDamage;
-  heroModifiers.push(`Base +${baseDamage}`);
-
-  // Mystic Potion damage buff
-  const potionIndex = (player.inventory as any[]).indexOf('mystic_potion');
-  if (potionIndex !== -1) {
-    damage += 3;
-    heroModifiers.push('Mystic Potion +3');
-    const newInventory = [...(player.inventory as any[])];
-    newInventory.splice(potionIndex, 1);
-    await updatePlayer(playerId, { inventory: newInventory as any });
-  }
-
-  // Reroll ability
-  if (hasRerollAbility(player.role, player.inventory as any)) {
-    if (damage < 5) {
-      const newHeroRoll = rollDice() + warriorBonus;
-      const newDamage = Math.abs(newHeroRoll - bossRoll) + baseDamage + itemBonus;
-      if (newDamage > damage) {
-        heroRoll = newHeroRoll;
-        damage = newDamage;
-        heroModifiers.push('Reroll used');
-      }
+  // Reroll ability (Mage / Arcane Staff): if the Boss is winning, try one reroll.
+  if (heroDie + warriorBonus < bossRoll && hasRerollAbility(player.role, player.inventory as any)) {
+    const rerolled = rollDice();
+    if (rerolled > heroDie) {
+      heroDie = rerolled;
+      heroModifiers.push('Reroll used');
     }
   }
 
-  // Update boss HP in memory
+  // `heroRoll` is the raw die shown to players; `heroTotal` drives the outcome.
+  const heroRoll = heroDie;
+  const heroTotal = heroDie + warriorBonus;
+  const difference = Math.abs(heroTotal - bossRoll);
+  const baseDamage = getRoleBaseDamage(player.role);
+  const itemBonus = getItemBonusDamage(player.role, player.inventory as any);
+
+  let damageTarget: 'boss' | 'hero';
+  let finalDamage: number;
+
   const currentBossHp = getBossHp(player.room_id);
-  const newBossHp = Math.max(0, currentBossHp - damage);
-  setBossHp(player.room_id, newBossHp);
+  let newBossHp = currentBossHp;
+  let newPlayerHp = player.hp;
+
+  if (heroTotal >= bossRoll) {
+    // Hero wins (ties go to the hero): Boss takes Difference + Base + Item bonuses.
+    damageTarget = 'boss';
+    finalDamage = difference + baseDamage + itemBonus;
+    heroModifiers.push(`Base +${baseDamage}`);
+    if (itemBonus > 0) heroModifiers.push(`Item +${itemBonus}`);
+
+    // Mystic Potion damage buff (consumed on a winning attack)
+    const potionIndex = (player.inventory as any[]).indexOf('mystic_potion');
+    if (potionIndex !== -1) {
+      finalDamage += 3;
+      heroModifiers.push('Mystic Potion +3');
+      const newInventory = [...(player.inventory as any[])];
+      newInventory.splice(potionIndex, 1);
+      await updatePlayer(playerId, { inventory: newInventory as any });
+    }
+
+    newBossHp = Math.max(0, currentBossHp - finalDamage);
+    setBossHp(player.room_id, newBossHp);
+  } else {
+    // Boss wins: the Hero takes damage equal to the difference.
+    damageTarget = 'hero';
+    finalDamage = difference;
+    newPlayerHp = Math.max(0, player.hp - finalDamage);
+    await updatePlayer(playerId, { hp: newPlayerHp });
+  }
+
   const bossDefeated = newBossHp <= 0;
 
   await addRoomEvent(
     player.room_id,
     playerId,
     'BOSS_COMBAT',
-    `${player.username} attacked the boss (Hero: ${heroRoll} vs Boss: ${bossRoll})`,
-    `Dealt ${damage} damage. Boss HP: ${newBossHp}${bossDefeated ? ' - DEFEATED!' : ''}`
+    `${player.username} clashed with the boss (Hero: ${heroRoll} vs Boss: ${bossRoll})`,
+    damageTarget === 'boss'
+      ? `Dealt ${finalDamage} damage. Boss HP: ${newBossHp}${bossDefeated ? ' - DEFEATED!' : ''}`
+      : `The boss struck back for ${finalDamage} HP. ${player.username} HP: ${newPlayerHp}`
   );
 
   return {
     hero_roll: heroRoll,
     boss_roll: bossRoll,
-    raw_damage: Math.abs(heroRoll - bossRoll),
-    final_damage: damage,
+    raw_damage: difference,
+    damage_target: damageTarget,
+    final_damage: finalDamage,
     hero_modifiers: heroModifiers,
     boss_hp_remaining: newBossHp,
+    player_hp_remaining: newPlayerHp,
     boss_defeated: bossDefeated,
   };
-}
-
-function getRoleBaseDamage(role: RoleId): number {
-  const damages: Record<RoleId, number> = {
-    WARRIOR: 12,
-    MAGE: 8,
-    HEALER: 6,
-    ROGUE: 10,
-    NAVIGATOR: 7,
-    HUNTER: 9,
-  };
-  return damages[role];
 }

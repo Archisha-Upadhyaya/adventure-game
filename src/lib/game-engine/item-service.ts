@@ -1,7 +1,7 @@
 import type { Player, WorldEntity, HiddenItem, RoomEvent } from '@/types/game';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getPlayer, addRoomEvent } from './room-service';
-import { ITEMS } from '@/data/game-rules';
+import { MAX_HP } from '@/types/game';
+import { getPlayer, addRoomEvent, updatePlayer, updateWorldEntity } from './room-service';
+import { ITEMS, MAX_INVENTORY_SIZE } from '@/data/game-rules';
 
 export async function checkHiddenItems(
   playerId: string,
@@ -17,22 +17,27 @@ export async function checkHiddenItems(
   const player = await getPlayer(playerId);
   if (!player) return null;
 
+  // Inventory is capped — a full bag cannot pick up the item (it stays hidden).
+  if (player.inventory.length >= MAX_INVENTORY_SIZE) {
+    await addRoomEvent(
+      player.room_id,
+      playerId,
+      'ITEM_FULL',
+      `${player.username} found an item but their pack is full`,
+      `Inventory full (max ${MAX_INVENTORY_SIZE})`
+    );
+    return null;
+  }
+
   // Mark item as collected
   const updatedItems = worldEntity.hidden_items.map((item) =>
     item.item_id === hiddenItem.item_id ? { ...item, collected: true } : item
   );
-
-  await supabaseAdmin
-    .from('world_entities')
-    .update({ hidden_items: updatedItems })
-    .eq('room_id', player.room_id);
+  await updateWorldEntity(player.room_id, { hidden_items: updatedItems });
 
   // Add to player inventory
   const newInventory = [...player.inventory, hiddenItem.item_id];
-  await supabaseAdmin
-    .from('players')
-    .update({ inventory: newInventory })
-    .eq('id', playerId);
+  await updatePlayer(playerId, { inventory: newInventory });
 
   const itemDef = ITEMS[hiddenItem.item_id];
   const itemName = itemDef?.name ?? hiddenItem.item_id;
@@ -59,10 +64,7 @@ export async function loseRandomItem(
   if (player.inventory.includes('ancient_shield')) {
     // Remove the shield instead of a random item
     const newInventory = player.inventory.filter((id) => id !== 'ancient_shield');
-    await supabaseAdmin
-      .from('players')
-      .update({ inventory: newInventory })
-      .eq('id', playerId);
+    await updatePlayer(playerId, { inventory: newInventory });
 
     await addRoomEvent(
       player.room_id,
@@ -79,10 +81,7 @@ export async function loseRandomItem(
   const lostItemId = player.inventory[randomIndex];
   const newInventory = player.inventory.filter((_, i) => i !== randomIndex);
 
-  await supabaseAdmin
-    .from('players')
-    .update({ inventory: newInventory })
-    .eq('id', playerId);
+  await updatePlayer(playerId, { inventory: newInventory });
 
   const itemDef = ITEMS[lostItemId];
   const itemName = itemDef?.name ?? lostItemId;
@@ -112,27 +111,21 @@ export async function useMysticPotion(
 
   if (choice === 'heal') {
     const healAmount = 25;
-    const newHp = Math.min(100, player.hp + healAmount);
-    await supabaseAdmin
-      .from('players')
-      .update({ hp: newHp, inventory: newInventory })
-      .eq('id', playerId);
+    const newHp = Math.min(MAX_HP, player.hp + healAmount);
+    await updatePlayer(playerId, { hp: newHp, inventory: newInventory });
 
     await addRoomEvent(
       player.room_id,
       playerId,
       'ITEM_USED',
       `${player.username} used Mystic Potion`,
-      `Healed ${healAmount} HP`
+      `Healed ${newHp - player.hp} HP`
     );
 
-    return { healed: healAmount };
+    return { healed: newHp - player.hp };
   } else {
     // Damage buff is applied during combat, just remove potion for now
-    await supabaseAdmin
-      .from('players')
-      .update({ inventory: newInventory })
-      .eq('id', playerId);
+    await updatePlayer(playerId, { inventory: newInventory });
 
     await addRoomEvent(
       player.room_id,

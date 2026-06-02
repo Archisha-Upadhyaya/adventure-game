@@ -10,22 +10,111 @@ import {
   addRoomEvent,
   updateRoomStatus,
   getRoomPlayers,
+  clearRoomRejoinTokens,
+  flushRoom,
+  updateWorldEntity,
+  updatePlayer,
 } from "./game-engine/room-service";
 import { resolveMovement } from "./game-engine/movement-service";
 import { resolveBossCombat } from "./game-engine/combat-service";
 import { useMysticPotion } from "./game-engine/item-service";
 import { healerRevive, healerTransferHP } from "./game-engine/healing-service";
 import { checkWinCondition } from "./game-engine/treasure-service";
-import { Role, type RoleId, type Player } from "@/types/game";
-import { initRoomState, setPlayerPosition, getPlayerPosition } from "./game-engine/game-state-store";
+import { Role, type RoleId, type Player, type WorldEntity, type RoomEvent } from "@/types/game";
+import {
+  initRoomState,
+  setPlayerPosition,
+  getPlayerPosition,
+  popMoveSnapshot,
+  isAbilityUsed,
+  markAbilityUsed,
+  getAbilityUseCount,
+  incrementAbilityUseCount,
+  decrementTeleportCount,
+} from "./game-engine/game-state-store";
 import { BASE_BOSS_HP } from "@/data/game-rules";
+import { generateNarrative } from "./ai/narrator";
+import regionsData from "@/data/regions.json";
 
 const roomSockets = new Map<string, Set<string>>();
 const socketPlayers = new Map<string, { playerId: string; roomId: string }>();
+// Per-room narrator switch. When every present player has muted the narrator we
+// skip narrative generation entirely, so no requests go to Groq. Defaults to on.
+const roomNarrationOff = new Map<string, boolean>();
 
 /** Strip sensitive fields before broadcasting */
 function safePlayer(p: Player) {
   return { ...p, rejoin_token: "", socket_id: null };
+}
+
+function getRegionName(regionId: string): string {
+  const r = (regionsData.regions as any[]).find((r) => r.id === regionId);
+  return r?.name || `Region ${regionId}`;
+}
+
+function getRegionType(regionId: string): string {
+  const r = (regionsData.regions as any[]).find((x) => x.id === regionId);
+  return r?.type || "unknown";
+}
+
+/** Normalize the healing_regions column (either a raw array or { regions, _meta }). */
+function getHealingRegionsArray(world: any): any[] {
+  return Array.isArray(world?.healing_regions)
+    ? world.healing_regions
+    : world?.healing_regions?.regions || [];
+}
+
+/** Rough compass direction of a region, for the Navigator's location hints. */
+function compassDirection(regionId: string): string {
+  const r = (regionsData.regions as any[]).find((x) => x.id === regionId);
+  const c = r?.center || { x: 580, y: 305 };
+  const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
+  const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
+  const dir = `${ns}${ns && ew ? "-" : ""}${ew}`;
+  return dir || "central reaches";
+}
+
+/** Human-readable description of a region's effect, for the Navigator's survey. */
+function describeRegionEffect(world: any, regionId: string): string {
+  const toxic = (Array.isArray(world?.toxic_regions) ? world.toxic_regions : []).find(
+    (t: any) => t.region_id === regionId
+  );
+  if (toxic) {
+    if (toxic.effect === "hp_loss") return `Toxic — drains about ${toxic.damage} HP on entry.`;
+    if (toxic.effect === "item_loss") return "Toxic — risks losing an item on entry.";
+    if (toxic.effect === "no_healing") return "Cursed — healing does not work here.";
+    return "Toxic ground.";
+  }
+  const healing = getHealingRegionsArray(world).find((h: any) => h.region_id === regionId);
+  if (healing) return `Restorative — heals about ${healing.healing} HP on entry.`;
+  return "Safe — no special effect.";
+}
+
+/** Fire-and-forget narrative generation */
+function narrateAsync(
+  io: Server,
+  roomId: string,
+  ctx: {
+    action: string;
+    player: { username: string; role: string | null; hp: number };
+    worldEntity: WorldEntity | null;
+    recentEvents: RoomEvent[];
+    regionName?: string;
+    damage?: number;
+    healing?: number;
+    itemName?: string;
+    bossName?: string;
+  }
+) {
+  // Narrator is off for this room — don't touch Groq at all.
+  if (roomNarrationOff.get(roomId)) return;
+  generateNarrative({ ...ctx, roomId })
+    .then((text) => {
+      if (text) {
+        io.to(roomId).emit("game:narrative", { text });
+      }
+    })
+    .catch(() => {});
 }
 
 export function setupSocketHandlers(io: Server) {
@@ -44,10 +133,18 @@ export function setupSocketHandlers(io: Server) {
             player = result.player;
             room = result.room;
             await updatePlayerSocketId(player.id, socket.id);
+          } else {
+            // Rejoin failed - token invalid or game finished
+            socket.emit("game:rejoin-failed");
+            return;
           }
         }
 
         if (!player || !room) {
+          if (!data.room_code || !data.username) {
+            socket.emit("game:error", { message: "Room code and username required" });
+            return;
+          }
           const result = await joinRoom(data.room_code, data.username);
           player = result.player;
           room = result.room;
@@ -63,56 +160,145 @@ export function setupSocketHandlers(io: Server) {
         roomSockets.get(room.id)!.add(socket.id);
         socket.join(room.id);
 
-        // Set player starting position (Shadowmere Village - region 14)
-        if (!getPlayerPosition(room.id, player.id)) {
-          setPlayerPosition(room.id, player.id, "14");
-        }
-
         const gameState = await getRoomState(room.id);
         socket.emit("game:state", gameState);
 
-        // Broadcast safe player to room (no rejoin_token)
-        socket.to(room.id).emit("game:player-joined", { player: safePlayer(player) });
+        if (room.mode === "local") {
+          // Hotseat: this one socket controls every player in the room. Restore any
+          // known positions on (re)join, then hand the client the full roster with
+          // the host as the default active player. The client drives the per-player
+          // starting rolls, so we don't emit game:need-roll here.
+          const allPlayers = await getRoomPlayers(room.id);
+          for (const p of allPlayers) {
+            if (p.region_id && !getPlayerPosition(room.id, p.id)) {
+              setPlayerPosition(room.id, p.id, p.region_id);
+            }
+          }
+          socket.emit("game:local-control", {
+            players: allPlayers.map(safePlayer),
+            active_player_id: player.id,
+          });
+          socket.emit("rejoin-token", { rejoin_token: player.rejoin_token });
+        } else {
+          // Tell THIS socket which player record is theirs, so the client can render
+          // its HUD, inventory and settle the starting-dice roll.
+          socket.emit("game:you", { player: safePlayer(player) });
 
-        socket.emit("rejoin-token", { rejoin_token: player.rejoin_token });
+          // Broadcast safe player to room (no rejoin_token)
+          socket.to(room.id).emit("game:player-joined", { player: safePlayer(player) });
+
+          socket.emit("rejoin-token", { rejoin_token: player.rejoin_token });
+
+          // If the player hasn't rolled for a starting position yet, prompt them to.
+          if (!getPlayerPosition(room.id, player.id) && !player.region_id) {
+            socket.emit("game:need-roll");
+          } else if (!getPlayerPosition(room.id, player.id) && player.region_id) {
+            // Restore in-memory position after a rejoin
+            setPlayerPosition(room.id, player.id, player.region_id);
+          }
+        }
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
     });
 
-    // === Select Role ===
-    // === Start Game (manual start by host, any number of players) ===
-    socket.on("room:start-game", async () => {
-      const info = socketPlayers.get(socket.id);
-      if (!info) return socket.emit("game:error", { message: "Not in a room" });
-
-      const state = await getRoomState(info.roomId);
-      if (state.room.status !== "waiting") {
-        return socket.emit("game:error", { message: "Game already started" });
-      }
-
-      await updateRoomStatus(info.roomId, "playing");
-      io.to(info.roomId).emit("game:started");
-
-      await addRoomEvent(info.roomId, null, "SYSTEM", "Game started!", null);
-
-      const freshState = await getRoomState(info.roomId);
-      io.to(info.roomId).emit("game:state", freshState);
-    });
-
-    // === Player Move ===
-    socket.on("player-move", async (data: { target_region_id: string }) => {
+    // === Roll dice for starting position ===
+    socket.on("roll-start", async () => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
 
       try {
-        const result = await resolveMovement(info.playerId, data.target_region_id);
+        // Already rolled? Don't allow re-rolling.
+        if (getPlayerPosition(info.roomId, info.playerId)) return;
+
+        // Six starting regions, one per die face (villages, shrines, outposts).
+        const startRegions = ["8", "14", "6", "9", "18", "22"];
+        const diceRoll = Math.floor(Math.random() * 6); // 0-5
+        const startRegion = startRegions[diceRoll];
+
+        setPlayerPosition(info.roomId, info.playerId, startRegion);
+        const { updatePlayer } = await import("./game-engine/room-service");
+        await updatePlayer(info.playerId, { region_id: startRegion });
+
+        const player = await getPlayer(info.playerId);
+        await addRoomEvent(
+          info.roomId,
+          info.playerId,
+          "MOVE",
+          `${player?.username ?? "A hero"} arrived at ${getRegionName(startRegion)}`,
+          `Rolled a ${diceRoll + 1}`
+        );
+
+        io.to(info.roomId).emit("game:start-roll-result", {
+          player_id: info.playerId,
+          roll: diceRoll + 1,
+          region_id: startRegion,
+          region_name: getRegionName(startRegion),
+        });
+
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    // === Start Game (manual start by host, any number of players) ===
+    socket.on("room:start-game", async () => {
+      try {
+        const info = socketPlayers.get(socket.id);
+        if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+        const state = await getRoomState(info.roomId);
+        if (state.room.status !== "waiting") {
+          return socket.emit("game:error", { message: "Game already started" });
+        }
+
+        await updateRoomStatus(info.roomId, "playing");
+        io.to(info.roomId).emit("game:started");
+
+        await addRoomEvent(info.roomId, null, "SYSTEM", "Game started!", null);
+
+        const worldEntity = await getWorldEntity(info.roomId);
+        const freshState = await getRoomState(info.roomId);
+        const bossName = (worldEntity as any)?.healing_regions?._meta?.boss_name || "the Dark One";
+        const playerNames = freshState.players.map((p) => p.username).join(", ");
+        narrateAsync(io, info.roomId, {
+          action: `The adventure begins! ${playerNames} enter the Schattenreich. ${bossName} awaits in the shadows.`,
+          player: { username: freshState.players[0]?.username || "Hero", role: freshState.players[0]?.role, hp: freshState.players[0]?.hp || 100 },
+          worldEntity,
+          recentEvents: [],
+          bossName,
+        });
+
+        io.to(info.roomId).emit("game:state", freshState);
+      } catch (err: any) {
+        console.error("Start game error:", err);
+        socket.emit("game:error", { message: err.message || "Failed to start game" });
+      }
+    });
+
+    // === Player Move ===
+    socket.on("player-move", async (data: { target_region_id: string; teleport?: boolean }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      try {
+        const result = await resolveMovement(info.playerId, data.target_region_id, { teleport: !!data.teleport });
+        const player = await getPlayer(info.playerId);
+        const worldEntity = await getWorldEntity(info.roomId);
+        const events = (await getRoomState(info.roomId)).events;
 
         io.to(info.roomId).emit("game:player-moved", result);
 
         io.to(info.roomId).emit("game:hp-updated", {
           player_id: info.playerId,
           hp: result.hp_after,
+        });
+
+        io.to(info.roomId).emit("game:stamina-updated", {
+          player_id: info.playerId,
+          stamina: result.stamina_after,
         });
 
         if (result.item_found) {
@@ -122,16 +308,53 @@ export function setupSocketHandlers(io: Server) {
           });
         }
 
+        if (result.toxic_effect?.item_lost) {
+          io.to(info.roomId).emit("game:item-lost", {
+            player_id: info.playerId,
+            item_id: result.toxic_effect.item_lost as any,
+          });
+        }
+
+        if (result.toxic_effect?.damage) {
+          io.to(info.roomId).emit("game:event", {
+            id: `toxic-${Date.now()}`,
+            room_id: info.roomId,
+            player_id: info.playerId,
+            action_type: "TOXIC",
+            action: `Lost ${result.toxic_effect.damage} HP to a toxic region`,
+            effect: null,
+            created_at: new Date().toISOString(),
+          });
+        }
+
         if (result.boss_discovered) {
           io.to(info.roomId).emit("game:boss-discovered", {
             region_id: data.target_region_id,
           });
         }
 
+        // Generate narrative for the move
+        if (player) {
+          const dmg = (result.toxic_effect?.damage || 0) + (result.teleport_hp_cost || 0);
+          const heal = result.healing_effect?.healed || 0;
+          narrateAsync(io, info.roomId, {
+            action: `${player.username} (${player.role}) moved to ${getRegionName(data.target_region_id)}.${dmg ? ` Took ${dmg} damage.` : ""}${heal ? ` Healed ${heal} HP.` : ""}${result.item_found ? ` Found an item!` : ""}${result.boss_discovered ? ` Sensed a dark presence!` : ""}`,
+            player: { username: player.username, role: player.role, hp: result.hp_after },
+            worldEntity,
+            recentEvents: events,
+            regionName: getRegionName(data.target_region_id),
+            damage: dmg || undefined,
+            healing: heal || undefined,
+            itemName: result.item_found ? String(result.item_found) : undefined,
+          });
+        }
+
         const winner = await checkWinCondition(info.roomId);
         if (winner) {
           await updateRoomStatus(info.roomId, "finished");
+          await clearRoomRejoinTokens(info.roomId);
           io.to(info.roomId).emit("game:over", { winner });
+          await flushRoom(info.roomId);
         }
 
         const freshState = await getRoomState(info.roomId);
@@ -151,22 +374,53 @@ export function setupSocketHandlers(io: Server) {
           player_id: info.playerId,
         });
 
+        const player = await getPlayer(info.playerId);
+        const worldEntity = await getWorldEntity(info.roomId);
+        const events = (await getRoomState(info.roomId)).events;
         const result = await resolveBossCombat(info.playerId);
 
         io.to(info.roomId).emit("game:combat-result", result);
-        io.to(info.roomId).emit("game:hp-updated", {
-          player_id: info.playerId,
-          hp: result.boss_hp_remaining, // Note: this is boss HP, player HP is in combat result
-        });
+
+        // Only the hero's HP lives on the player record; emit it when the boss strikes back.
+        if (result.damage_target === "hero") {
+          io.to(info.roomId).emit("game:hp-updated", {
+            player_id: info.playerId,
+            hp: result.player_hp_remaining,
+          });
+        }
 
         if (result.boss_defeated) {
           io.to(info.roomId).emit("game:boss-defeated");
+          if (worldEntity?.treasure_region) {
+            io.to(info.roomId).emit("game:treasure-revealed", {
+              region_id: worldEntity.treasure_region,
+            });
+          }
+        }
+
+        // Narrative for boss combat
+        if (player) {
+          const bossName = (worldEntity as any)?.healing_regions?._meta?.boss_name || "the Dark One";
+          const outcome =
+            result.damage_target === "boss"
+              ? `${player.username} dealt ${result.final_damage} damage.${result.boss_defeated ? ` ${bossName} has been defeated!` : ` ${bossName} has ${result.boss_hp_remaining} HP remaining.`}`
+              : `${bossName} struck back, dealing ${result.final_damage} damage to ${player.username}.`;
+          narrateAsync(io, info.roomId, {
+            action: `${player.username} attacked ${bossName}! Hero rolled ${result.hero_roll} vs Boss ${result.boss_roll}. ${outcome}`,
+            player: { username: player.username, role: player.role, hp: result.player_hp_remaining },
+            worldEntity,
+            recentEvents: events,
+            bossName,
+            damage: result.final_damage,
+          });
         }
 
         const winner = await checkWinCondition(info.roomId);
         if (winner) {
           await updateRoomStatus(info.roomId, "finished");
+          await clearRoomRejoinTokens(info.roomId);
           io.to(info.roomId).emit("game:over", { winner });
+          await flushRoom(info.roomId);
         }
 
         const freshState = await getRoomState(info.roomId);
@@ -176,7 +430,7 @@ export function setupSocketHandlers(io: Server) {
       }
     });
 
-    // === Stay & Heal ===
+    // === Rest (stay in place to recover stamina) ===
     socket.on("game:stay", async () => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
@@ -189,36 +443,51 @@ export function setupSocketHandlers(io: Server) {
         if (!worldEntity) return;
 
         const { getRegionById } = await import("./game-engine/movement");
-        const { calculateRegionHealing, applyHealing } = await import("./game-engine/healing-service");
+        const { applyStaminaRestore } = await import("./game-engine/healing-service");
+        const { REST_STAMINA_RESTORE } = await import("@/data/game-rules");
+        const { MAX_STAMINA } = await import("@/types/game");
         const playerRegionId = getPlayerPosition(info.roomId, info.playerId);
         if (!playerRegionId) return;
         const region = getRegionById(playerRegionId);
         if (!region) return;
 
-        const healingRegions = Array.isArray(worldEntity.healing_regions)
-          ? worldEntity.healing_regions
-          : (worldEntity.healing_regions as any)?.regions || [];
-        const healing = calculateRegionHealing(player, region, healingRegions);
-        if (healing <= 0) {
-          return socket.emit("game:error", { message: "No healing available here" });
+        // Can't rest inside a toxic region.
+        const toxicRegions = Array.isArray(worldEntity.toxic_regions) ? worldEntity.toxic_regions : [];
+        if (toxicRegions.some((t: any) => t.region_id === playerRegionId)) {
+          return socket.emit("game:error", { message: "Cannot rest in a toxic region" });
         }
 
-        const newHp = applyHealing(player, healing);
-        const { updatePlayer } = await import("./game-engine/room-service");
-        await updatePlayer(info.playerId, { hp: newHp });
+        if (player.stamina >= MAX_STAMINA) {
+          return socket.emit("game:error", { message: "Stamina already full" });
+        }
 
-        io.to(info.roomId).emit("game:hp-updated", {
+        const newStamina = applyStaminaRestore(player, REST_STAMINA_RESTORE);
+        const actual = newStamina - player.stamina;
+        const { updatePlayer } = await import("./game-engine/room-service");
+        await updatePlayer(info.playerId, { stamina: newStamina });
+
+        io.to(info.roomId).emit("game:stamina-updated", {
           player_id: info.playerId,
-          hp: newHp,
+          stamina: newStamina,
         });
 
         await addRoomEvent(
           info.roomId,
           info.playerId,
-          "HEAL",
-          `${player.username} rested and healed +${healing} HP`,
+          "REST",
+          `${player.username} rested and recovered +${actual} stamina`,
           null
         );
+
+        const worldEntityForNarrative = await getWorldEntity(info.roomId);
+        const events = (await getRoomState(info.roomId)).events;
+        narrateAsync(io, info.roomId, {
+          action: `${player.username} (${player.role}) rests in ${getRegionName(playerRegionId)}, regaining their strength.`,
+          player: { username: player.username, role: player.role, hp: player.hp },
+          worldEntity: worldEntityForNarrative,
+          recentEvents: events,
+          regionName: getRegionName(playerRegionId),
+        });
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
@@ -236,64 +505,172 @@ export function setupSocketHandlers(io: Server) {
       if (!player || !player.role) return socket.emit("game:error", { message: "No role selected" });
 
       try {
+        const ability = data.ability;
         switch (player.role) {
-          case Role.HEALER:
-            if (data.ability === "revive" && data.target_player_id) {
+          case Role.HEALER: {
+            if (ability === "revive" && data.target_player_id) {
               const result = await healerRevive(info.playerId, data.target_player_id);
               if (!result.success) {
                 socket.emit("game:error", { message: result.message });
               } else {
+                const target = await getPlayer(data.target_player_id);
+                if (target) io.to(info.roomId).emit("game:hp-updated", { player_id: target.id, hp: target.hp });
                 io.to(info.roomId).emit("ability-used", {
-                  player_id: info.playerId,
-                  ability: "revive",
-                  target: data.target_player_id,
-                  result,
+                  player_id: info.playerId, ability: "revive", target: data.target_player_id, result,
                 });
               }
-            } else if (data.ability === "transfer-hp" && data.target_player_id) {
+            } else if (ability === "transfer-hp" && data.target_player_id) {
               const amount = parseInt(data.choice ?? "10", 10);
+              if (!Number.isFinite(amount) || amount <= 0) {
+                socket.emit("game:error", { message: "Invalid HP amount" });
+                break;
+              }
               const result = await healerTransferHP(info.playerId, data.target_player_id, amount);
               if (!result.success) {
                 socket.emit("game:error", { message: result.message });
               } else {
+                const healer = await getPlayer(info.playerId);
+                const target = await getPlayer(data.target_player_id);
+                if (healer) io.to(info.roomId).emit("game:hp-updated", { player_id: healer.id, hp: healer.hp });
+                if (target) io.to(info.roomId).emit("game:hp-updated", { player_id: target.id, hp: target.hp });
                 io.to(info.roomId).emit("ability-used", {
-                  player_id: info.playerId,
-                  ability: "transfer-hp",
-                  target: data.target_player_id,
-                  result,
+                  player_id: info.playerId, ability: "transfer-hp", target: data.target_player_id, result,
                 });
               }
+            } else {
+              socket.emit("game:error", { message: "Unknown healer action" });
             }
             break;
+          }
 
-          case Role.MAGE:
-            if (data.ability === "teleport") {
+          case Role.MAGE: {
+            // Rewind: undo the player's last move, restoring the pre-move state.
+            if (ability === "rewind") {
+              const snap = popMoveSnapshot(info.roomId, info.playerId);
+              if (!snap) {
+                socket.emit("game:error", { message: "Nothing to rewind" });
+                break;
+              }
+              setPlayerPosition(info.roomId, info.playerId, snap.region_id);
+              // Undoing a teleport move refunds its step, so the next teleport is
+              // priced as if this one never happened. Normal moves don't touch it.
+              if (snap.wasTeleport) decrementTeleportCount(info.roomId, info.playerId);
+              await updatePlayer(info.playerId, {
+                hp: snap.hp,
+                stamina: snap.stamina,
+                region_id: snap.region_id,
+                inventory: snap.inventory as any,
+              });
+              await updateWorldEntity(info.roomId, { hidden_items: snap.hidden_items as any });
+
+              io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: snap.hp });
+              io.to(info.roomId).emit("game:stamina-updated", { player_id: info.playerId, stamina: snap.stamina });
               socket.emit("ability-used", {
                 player_id: info.playerId,
-                ability: "teleport",
-                result: { message: "Teleport ready - select any region to move to" },
+                ability: "rewind",
+                result: { region_name: getRegionName(snap.region_id) },
               });
+              await addRoomEvent(info.roomId, info.playerId, "REWIND", `${player.username} rewound time, undoing their last move`, null);
+              io.to(info.roomId).emit("game:state", await getRoomState(info.roomId));
+            } else {
+              socket.emit("game:error", { message: "Unknown mage action" });
             }
             break;
+          }
 
-          case Role.ROGUE:
-            if (data.ability === "peek-item") {
-              const worldEntity = await getWorldEntity(info.roomId);
-              if (worldEntity) {
-                const items = Array.isArray(worldEntity.hidden_items)
-                  ? worldEntity.hidden_items
-                  : [];
-                const uncollected = items.filter((i: any) => !i.collected);
-                socket.emit("ability-used", {
-                  player_id: info.playerId,
-                  ability: "peek-item",
-                  result: { hidden_items: uncollected.map((i) => ({ region_id: i.region_id, item_id: i.item_id })) },
-                });
+          case Role.ROGUE: {
+            const worldEntity = await getWorldEntity(info.roomId);
+            const uncollected = (worldEntity && Array.isArray(worldEntity.hidden_items)
+              ? worldEntity.hidden_items
+              : []
+            ).filter((i: any) => !i.collected);
+
+            if (ability === "scout-list") {
+              // Step 1: send the names of items not yet found, for the player to choose from.
+              socket.emit("ability-used", {
+                player_id: info.playerId,
+                ability: "scout-list",
+                result: { items: uncollected.map((i: any) => ({ item_id: i.item_id })) },
+              });
+            } else if (ability === "scout-reveal") {
+              // Step 2: reveal the region NAME of the chosen item (once per game).
+              if (isAbilityUsed(info.roomId, info.playerId, "scout")) {
+                socket.emit("game:error", { message: "Scout already used this game" });
+                break;
               }
+              const item = uncollected.find((i: any) => i.item_id === data.choice);
+              if (!item) {
+                socket.emit("game:error", { message: "That item has already been found" });
+                break;
+              }
+              markAbilityUsed(info.roomId, info.playerId, "scout");
+              socket.emit("ability-used", {
+                player_id: info.playerId,
+                ability: "scout-reveal",
+                result: { item_id: item.item_id, region_name: getRegionName(item.region_id) },
+              });
+            } else {
+              socket.emit("game:error", { message: "Unknown rogue action" });
             }
             break;
+          }
+
+          case Role.NAVIGATOR: {
+            const worldEntity = await getWorldEntity(info.roomId);
+            if (!worldEntity) {
+              socket.emit("game:error", { message: "World not ready" });
+              break;
+            }
+            if (ability === "survey-region" && data.choice) {
+              // Spend the turn to learn a region's effect — no movement, no stamina change.
+              socket.emit("ability-used", {
+                player_id: info.playerId,
+                ability: "survey-region",
+                result: {
+                  region_id: data.choice,
+                  region_name: getRegionName(data.choice),
+                  effect: describeRegionEffect(worldEntity, data.choice),
+                },
+              });
+            } else if (ability === "divine-hint" && (data.choice === "boss" || data.choice === "treasure")) {
+              const targetRegion = data.choice === "boss" ? worldEntity.boss_region : worldEntity.treasure_region;
+              socket.emit("ability-used", {
+                player_id: info.playerId,
+                ability: "divine-hint",
+                result: {
+                  kind: data.choice,
+                  hint: `The ${data.choice} lies in a ${getRegionType(targetRegion)} region, somewhere in the ${compassDirection(targetRegion)}.`,
+                },
+              });
+            } else if (ability === "divine-guess" && data.choice) {
+              // choice is "boss:<regionId>" or "treasure:<regionId>". Two guesses per game.
+              if (getAbilityUseCount(info.roomId, info.playerId, "divine") >= 2) {
+                socket.emit("game:error", { message: "No divinations left" });
+                break;
+              }
+              incrementAbilityUseCount(info.roomId, info.playerId, "divine");
+              const [kind, guess] = data.choice.split(":");
+              const actual = kind === "boss" ? worldEntity.boss_region : worldEntity.treasure_region;
+              const correct = guess === actual;
+              const remaining = 2 - getAbilityUseCount(info.roomId, info.playerId, "divine");
+              socket.emit("ability-used", {
+                player_id: info.playerId,
+                ability: "divine-guess",
+                result: { kind, correct, region_name: correct ? getRegionName(actual) : null, remaining },
+              });
+              if (correct) {
+                if (kind === "boss") io.to(info.roomId).emit("game:boss-discovered", { region_id: actual });
+                else io.to(info.roomId).emit("game:treasure-revealed", { region_id: actual });
+                await addRoomEvent(info.roomId, info.playerId, "DIVINE", `${player.username} divined the ${kind}'s location: ${getRegionName(actual)}`, null);
+              }
+            } else {
+              socket.emit("game:error", { message: "Unknown navigator action" });
+            }
+            break;
+          }
 
           default:
+            // WARRIOR and HUNTER have only passive abilities.
             socket.emit("game:error", { message: "No active ability for this role" });
         }
       } catch (err: any) {
@@ -334,6 +711,24 @@ export function setupSocketHandlers(io: Server) {
       }
     });
 
+    // === Narrator toggle (server-side gate so no Groq calls when muted) ===
+    socket.on("narrator:toggle", (data: { enabled: boolean }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return;
+      roomNarrationOff.set(info.roomId, !data?.enabled);
+    });
+
+    // === Local (hotseat) active-player switch ===
+    // The single device picks which player it's currently controlling; we re-point
+    // this socket at that player so every existing action handler routes to them.
+    socket.on("local:set-active", async (data: { player_id: string }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info || !data?.player_id) return;
+      const players = await getRoomPlayers(info.roomId);
+      if (!players.some((p) => p.id === data.player_id)) return;
+      info.playerId = data.player_id;
+    });
+
     // === Disconnect ===
     socket.on("disconnect", async () => {
       const info = socketPlayers.get(socket.id);
@@ -345,6 +740,9 @@ export function setupSocketHandlers(io: Server) {
         io.to(info.roomId).emit("game:player-left", {
           player_id: info.playerId,
         });
+
+        // Persist the latest in-memory state so a rejoin restores it.
+        await flushRoom(info.roomId);
       }
       console.log(`Socket disconnected: ${socket.id}`);
     });

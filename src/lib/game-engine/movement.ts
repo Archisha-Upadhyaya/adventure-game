@@ -82,3 +82,118 @@ export function isAdjacent(regionIdA: string, regionIdB: string): boolean {
   const adjacent = getAdjacentRegions(regionIdA);
   return adjacent.some((r) => r.id === regionIdB);
 }
+
+/* ------------------------------------------------------------------ *
+ *  2D grid layout + shortest-path movement
+ *
+ *  Every region is placed in a 2D array by its position on the map:
+ *      row = (centerY - 80) / 75      col = (centerX - 235) / 65
+ *  This yields a clean integer grid (the map is a hex tiling, so a region
+ *  sits at every (row, col) whose parity matches the row). A region's
+ *  neighbours are the occupied cells one grid-step away — the two
+ *  horizontal cells and the four diagonal cells:
+ *      (0,±2)  (±1,±1)
+ *  Movement cost = (number of regions crossed) × 5  (×3 for the Rogue),
+ *  where the regions crossed is the BFS shortest-path hop count. The graph
+ *  is built once and cached, so pathfinding is just an O(V+E) BFS.
+ * ------------------------------------------------------------------ */
+
+const GRID_ORIGIN_X = 235;
+const GRID_ORIGIN_Y = 80;
+const GRID_COL_STEP = 65;
+const GRID_ROW_STEP = 75;
+// Horizontal + diagonal neighbours of a cell, as [rowDelta, colDelta].
+const GRID_NEIGHBOR_OFFSETS: [number, number][] = [
+  [0, -2], [0, 2], [-1, -1], [-1, 1], [1, -1], [1, 1],
+];
+
+interface GridCell { row: number; col: number; }
+
+let gridCoords: Map<string, GridCell> | null = null; // regionId -> {row,col}
+let cellToRegion: Map<string, string> | null = null;  // "row,col" -> regionId
+let adjacencyGraph: Map<string, Set<string>> | null = null;
+
+function centerOf(region: Region): Point {
+  // Prefer the precomputed center; fall back to the bounding-box midpoint.
+  const c = (region as unknown as { center?: Point }).center;
+  if (c) return c;
+  const xs = region.boundings.map((p) => p.x);
+  const ys = region.boundings.map((p) => p.y);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
+
+function buildGrid(): void {
+  gridCoords = new Map();
+  cellToRegion = new Map();
+  for (const region of getRegions()) {
+    const c = centerOf(region);
+    const col = Math.round((c.x - GRID_ORIGIN_X) / GRID_COL_STEP);
+    const row = Math.round((c.y - GRID_ORIGIN_Y) / GRID_ROW_STEP);
+    gridCoords.set(region.id, { row, col });
+    cellToRegion.set(`${row},${col}`, region.id);
+  }
+}
+
+/** Grid coordinate of a region (row/col in the 2D map array). */
+export function getGridCell(regionId: string): GridCell | null {
+  if (!gridCoords) buildGrid();
+  return gridCoords!.get(regionId) ?? null;
+}
+
+export function getAdjacencyGraph(): Map<string, Set<string>> {
+  if (adjacencyGraph) return adjacencyGraph;
+  if (!gridCoords || !cellToRegion) buildGrid();
+
+  const graph = new Map<string, Set<string>>();
+  for (const region of getRegions()) graph.set(region.id, new Set());
+
+  for (const [id, cell] of gridCoords!) {
+    for (const [dr, dc] of GRID_NEIGHBOR_OFFSETS) {
+      const neighborId = cellToRegion!.get(`${cell.row + dr},${cell.col + dc}`);
+      if (neighborId) graph.get(id)!.add(neighborId);
+    }
+  }
+  adjacencyGraph = graph;
+  return graph;
+}
+
+export function getNeighbors(regionId: string): string[] {
+  return [...(getAdjacencyGraph().get(regionId) ?? [])];
+}
+
+/**
+ * Shortest path between two regions through adjacent neighbours.
+ * Returns the ordered list of region ids (including both endpoints), or
+ * null if the regions are disconnected. The number of regions *crossed*
+ * is `path.length - 1` (the hop count).
+ */
+export function findPath(fromId: string, toId: string): string[] | null {
+  if (fromId === toId) return [fromId];
+  const graph = getAdjacencyGraph();
+  if (!graph.has(fromId) || !graph.has(toId)) return null;
+
+  const prev = new Map<string, string>();
+  const visited = new Set<string>([fromId]);
+  const queue: string[] = [fromId];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const next of graph.get(current) ?? []) {
+      if (visited.has(next)) continue;
+      visited.add(next);
+      prev.set(next, current);
+      if (next === toId) {
+        // Reconstruct path
+        const path = [toId];
+        let step = toId;
+        while (prev.has(step)) {
+          step = prev.get(step)!;
+          path.unshift(step);
+        }
+        return path;
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}

@@ -1,8 +1,6 @@
 import type { Player, WorldEntity, ToxicEffectResult } from '@/types/game';
-import { Role } from '@/types/game';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getPlayer, addRoomEvent } from './room-service';
-import { getToxicDamageReduction, hasAncientShield } from '@/data/game-rules';
+import { getPlayer, addRoomEvent, updatePlayer } from './room-service';
+import { getToxicDamageReduction, getToxicItemDefense, hasAncientShield } from '@/data/game-rules';
 import { loseRandomItem } from './item-service';
 
 export async function resolveToxicRegion(
@@ -28,30 +26,22 @@ export async function resolveToxicRegion(
 
     // Remove the shield after use
     const newInventory = player.inventory.filter((id) => id !== 'ancient_shield');
-    await supabaseAdmin
-      .from('players')
-      .update({ inventory: newInventory })
-      .eq('id', playerId);
+    await updatePlayer(playerId, { inventory: newInventory });
 
     return null;
   }
 
-  // Calculate damage with role reduction
+  // Calculate damage with role reduction (Warrior halves toxic damage)
   let damage = getToxicDamageReduction(player.role, toxicRegion.damage);
 
-  // Titan Blade gives +2 toxic defense (reduces damage by 2)
-  if (player.inventory.includes('titan_blade') && player.role !== Role.WARRIOR) {
-    damage = Math.max(0, damage - 2);
-  }
+  // Item-based toxic defense (e.g. Titan Blade gives non-warriors +3 defense)
+  damage = Math.max(0, damage - getToxicItemDefense(player.role, player.inventory));
 
   const newHp = Math.max(0, player.hp - damage);
   let itemLost: string | null = null;
 
   // Apply damage
-  await supabaseAdmin
-    .from('players')
-    .update({ hp: newHp })
-    .eq('id', playerId);
+  await updatePlayer(playerId, { hp: newHp });
 
   // Item loss chance
   if (toxicRegion.item_loss && player.inventory.length > 0) {

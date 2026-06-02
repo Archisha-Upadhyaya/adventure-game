@@ -20,10 +20,11 @@ export type ItemId =
   | "mystic_potion";
 
 export type RoomStatus = "waiting" | "role_selection" | "playing" | "finished";
+export type RoomMode = "online" | "local";
 export type GameResult = "WIN" | "LOSE" | null;
 
-export const MAX_HP = 100;
-export const MAX_STAMINA = 100;
+export const MAX_HP = 150;
+export const MAX_STAMINA = 150;
 
 export interface Point {
   x: number;
@@ -51,6 +52,9 @@ export interface Room {
   id: string;
   room_code: string;
   status: RoomStatus;
+  // "online": one player per device (default). "local": one device runs a hotseat
+  // game controlling every player in the room, with a single rejoin token.
+  mode: RoomMode;
   created_at: string;
 }
 
@@ -78,14 +82,17 @@ export interface HealingRegion {
 export interface WorldEntity {
   id: string;
   room_id: string;
-  boss_x: number;
-  boss_y: number;
-  boss_hp: number;
-  boss_max_hp: number;
-  boss_defeated: boolean;
-  treasure_x: number;
-  treasure_y: number;
-  treasure_found: boolean;
+  /**
+   * Boss region number, stored in the single integer `boss` column.
+   * Boss HP / defeated state are tracked in the in-memory game-state store.
+   */
+  boss: number;
+  /** Treasure region number, stored in the single integer `treasure` column. */
+  treasure: number;
+  /** Derived string form of `boss`, used throughout the game engine. */
+  boss_region: string;
+  /** Derived string form of `treasure`, used throughout the game engine. */
+  treasure_region: string;
   hidden_items: HiddenItem[];
   toxic_regions: ToxicRegion[];
   healing_regions: HealingRegion[];
@@ -125,12 +132,16 @@ export interface BossCombatResult {
   hero_roll: number;
   boss_roll: number;
   raw_damage: number;
+  /** Who took the damage this round — the loser of the dice roll. */
+  damage_target: "boss" | "hero";
   final_damage: number;
   hero_modifiers: string[];
   boss_hp_remaining: number;
+  player_hp_remaining: number;
   boss_defeated: boolean;
 }
 
+/** HP restored by entering a healing location (Camp/Village/Temple). */
 export interface HealingEffectResult {
   healed: number;
   hp_after: number;
@@ -146,8 +157,13 @@ export interface MovementResult {
   player_id: string;
   from_region: string;
   to_region: string;
-  hp_cost: number;
+  /** Stamina spent on the move (5 default, 3 Rogue, 0 for Mage teleport which costs HP). */
+  stamina_cost: number;
+  stamina_after: number;
+  /** HP after the move (only changed by toxic regions or Mage teleport cost). */
   hp_after: number;
+  /** Mage teleport HP cost, if this move was a teleport. */
+  teleport_hp_cost: number;
   toxic_effect: ToxicEffectResult | null;
   healing_effect: HealingEffectResult | null;
   item_found: string | null;
@@ -164,6 +180,8 @@ export interface GameStateSnapshot {
 // Socket event types
 export interface ServerToClientEvents {
   "game:state": (state: GameStateSnapshot) => void;
+  /** Sent to the joining socket so the client knows which player record is theirs. */
+  "game:you": (data: { player: Player }) => void;
   "game:event": (event: RoomEvent) => void;
   "game:player-joined": (data: { player: Player }) => void;
   "game:player-left": (data: { player_id: string }) => void;
@@ -173,8 +191,17 @@ export interface ServerToClientEvents {
   "game:item-found": (data: { player_id: string; item_id: ItemId }) => void;
   "game:item-lost": (data: { player_id: string; item_id: ItemId }) => void;
   "game:hp-updated": (data: { player_id: string; hp: number }) => void;
+  "game:stamina-updated": (data: { player_id: string; stamina: number }) => void;
+  "game:need-roll": () => void;
+  "game:start-roll-result": (data: {
+    player_id: string;
+    roll: number;
+    region_id: string;
+    region_name: string;
+  }) => void;
   "game:boss-discovered": (data: { region_id: string }) => void;
   "game:treasure-found": (data: { player_id: string }) => void;
+  "game:treasure-revealed": (data: { region_id: string }) => void;
   "game:over": (data: { winner: GameResult }) => void;
   "game:error": (data: { message: string }) => void;
   "game:started": () => void;
@@ -184,6 +211,8 @@ export interface ServerToClientEvents {
   "boss-battle-started": (data: { player_id: string }) => void;
   "boss-battle-result": (result: BossCombatResult) => void;
   "rejoin-token": (data: { rejoin_token: string }) => void;
+  "game:narrative": (data: { text: string }) => void;
+  "game:rejoin-failed": () => void;
 }
 
 export interface ClientToServerEvents {
@@ -196,6 +225,7 @@ export interface ClientToServerEvents {
   "game:use-ability": (abilityName: string) => void;
   "game:stay": () => void;
   "game:rejoin": (rejoinToken: string) => void;
+  "roll-start": () => void;
   "join-room": (data: { room_code: string; username: string; rejoin_token?: string }) => void;
   "select-role": (data: { role: RoleId }) => void;
   "player-move": (data: { target_region_id: string }) => void;
