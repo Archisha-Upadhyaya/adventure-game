@@ -11,7 +11,12 @@ export function useSocket() {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const socket: GameSocket = io(window.location.origin, {
+    // In the hybrid deploy the realtime server lives on a separate host (the app is
+    // on Vercel, which can't run a persistent socket). NEXT_PUBLIC_SOCKET_URL points
+    // the browser there. Unset (local dev / single-host) → same origin as the page.
+    const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || window.location.origin;
+
+    const socket: GameSocket = io(socketUrl, {
       path: "/socket.io",
       autoConnect: true,
       // Prefer a single WebSocket. Without this Socket.IO long-polls (a new HTTP

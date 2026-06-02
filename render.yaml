@@ -1,0 +1,30 @@
+# HYBRID deploy — this blueprint hosts ONLY the Socket.IO realtime server.
+# The Next.js app stays on Vercel; this is the always-on socket host it connects to.
+# In Render: New → Blueprint → select this repo, then fill the env vars (sync:false).
+#
+# NOTE: Render's FREE tier sleeps after ~15 min idle (slow first connect). Keep it
+# warm for free with an UptimeRobot HTTP monitor hitting /health every 5 min — see
+# DEPLOY.md. (No credit card needed for Render's free web tier.)
+services:
+  - type: web
+    name: schattenreich-socket
+    runtime: node
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile --prod
+    startCommand: pnpm start:socket
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # The socket server uses the admin (service-role) Supabase client.
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Narration text generation (Groq).
+      - key: GROQ_API_KEY
+        sync: false
+      # Optional: restrict the socket CORS origin to your Vercel domain (default "*").
+      - key: SOCKET_ALLOWED_ORIGIN
+        sync: false
