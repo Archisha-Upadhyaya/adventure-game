@@ -14,6 +14,12 @@ export function useSocket() {
     const socket: GameSocket = io(window.location.origin, {
       path: "/socket.io",
       autoConnect: true,
+      // Prefer a single WebSocket. Without this Socket.IO long-polls (a new HTTP
+      // request roughly every second) until/unless it upgrades — wasteful and, behind
+      // some proxies, it never upgrades. Polling stays as a fallback if WS is blocked.
+      transports: ["websocket", "polling"],
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
     });
 
     socketRef.current = socket;

@@ -31,6 +31,8 @@ import {
   getAbilityUseCount,
   incrementAbilityUseCount,
   decrementTeleportCount,
+  getCurrentTurn,
+  setCurrentTurn,
 } from "./game-engine/game-state-store";
 import { BASE_BOSS_HP } from "@/data/game-rules";
 import { generateNarrative } from "./ai/narrator";
@@ -118,27 +120,54 @@ function narrateAsync(
 }
 
 /**
- * Local (hotseat) turn rotation. After a player finishes a turn-consuming action
- * (move / attack / rest), hand control to the next living player in roster order and
- * tell the device. No-op for online rooms or when only one player is left standing.
+ * Set the room's current turn and announce it. In local (hotseat) mode the single
+ * device also re-points at the active player so its actions route correctly.
  */
-function advanceLocalTurn(
+function setTurn(
+  io: Server,
+  info: { playerId: string; roomId: string },
+  mode: string | undefined,
+  playerId: string
+): void {
+  setCurrentTurn(info.roomId, playerId);
+  if (mode === "local") info.playerId = playerId;
+  io.to(info.roomId).emit("game:turn", { player_id: playerId });
+}
+
+/**
+ * Turn rotation (both modes). After a turn-consuming action (move / attack / rest),
+ * hand the turn to the next living player in roster order and announce it.
+ */
+function advanceTurn(
   io: Server,
   info: { playerId: string; roomId: string },
   state: { room: { mode?: string }; players: { id: string; hp: number }[] }
 ): void {
-  if (state.room.mode !== "local") return;
   const order = state.players;
-  if (order.length <= 1) return;
-  const curIdx = order.findIndex((p) => p.id === info.playerId);
+  if (order.length === 0) return;
+  const curId = getCurrentTurn(info.roomId) ?? info.playerId;
+  const curIdx = order.findIndex((p) => p.id === curId);
   for (let step = 1; step <= order.length; step++) {
     const cand = order[(curIdx + step + order.length) % order.length];
     if (cand.hp > 0) {
-      info.playerId = cand.id;
-      io.to(info.roomId).emit("game:local-active", { active_player_id: cand.id });
+      setTurn(io, info, state.room.mode, cand.id);
       return;
     }
   }
+}
+
+/**
+ * Guard a turn-restricted action. Returns true (and notifies the socket) if it is
+ * NOT this player's turn, so the caller should bail. Allows everything until a turn
+ * is set (i.e. before the game starts).
+ */
+function notYourTurn(socket: Socket, info: { playerId: string; roomId: string }): boolean {
+  const turn = getCurrentTurn(info.roomId);
+  if (turn && turn !== info.playerId) {
+    socket.emit("game:error", { message: "It's not your turn" });
+    return true;
+  }
+  return false;
 }
 
 export function setupSocketHandlers(io: Server) {
@@ -221,6 +250,10 @@ export function setupSocketHandlers(io: Server) {
             setPlayerPosition(room.id, player.id, player.region_id);
           }
         }
+
+        // If the game is already underway, tell this socket whose turn it is.
+        const turn = getCurrentTurn(room.id);
+        if (turn) socket.emit("game:turn", { player_id: turn });
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -297,10 +330,9 @@ export function setupSocketHandlers(io: Server) {
 
         io.to(info.roomId).emit("game:state", freshState);
 
-        // Local hotseat: turns rotate automatically — the first player leads off.
-        if (freshState.room.mode === "local" && freshState.players.length > 0) {
-          info.playerId = freshState.players[0].id;
-          io.to(info.roomId).emit("game:local-active", { active_player_id: freshState.players[0].id });
+        // Turn-based for both modes — the first player in roster order leads off.
+        if (freshState.players.length > 0) {
+          setTurn(io, info, freshState.room.mode, freshState.players[0].id);
         }
       } catch (err: any) {
         console.error("Start game error:", err);
@@ -312,6 +344,7 @@ export function setupSocketHandlers(io: Server) {
     socket.on("player-move", async (data: { target_region_id: string; teleport?: boolean }) => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
 
       try {
         const result = await resolveMovement(info.playerId, data.target_region_id, { teleport: !!data.teleport });
@@ -389,7 +422,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        if (!winner) advanceLocalTurn(io, info, freshState);
+        if (!winner) advanceTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -399,6 +432,7 @@ export function setupSocketHandlers(io: Server) {
     socket.on("boss-attack", async () => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
 
       try {
         io.to(info.roomId).emit("boss-battle-started", {
@@ -456,7 +490,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        if (!winner) advanceLocalTurn(io, info, freshState);
+        if (!winner) advanceTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -466,6 +500,7 @@ export function setupSocketHandlers(io: Server) {
     socket.on("game:stay", async () => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
 
       try {
         const player = await getPlayer(info.playerId);
@@ -523,7 +558,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        advanceLocalTurn(io, info, freshState);
+        advanceTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -533,6 +568,7 @@ export function setupSocketHandlers(io: Server) {
     socket.on("use-ability", async (data: { ability: string; target_player_id?: string; choice?: string }) => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
 
       const player = await getPlayer(info.playerId);
       if (!player || !player.role) return socket.emit("game:error", { message: "No role selected" });
@@ -715,6 +751,7 @@ export function setupSocketHandlers(io: Server) {
     socket.on("use-item", async (data: { item_id: string; choice?: string }) => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
 
       try {
         if (data.item_id === "mystic_potion") {

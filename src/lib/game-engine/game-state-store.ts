@@ -14,6 +14,8 @@ interface RoomGameState {
   teleportCounts: Map<string, number>; // playerId -> mage teleports used
   // Armed one-shot item effects, e.g. "free_move" from Shadowfang. playerId -> effects.
   pendingItemEffects: Map<string, Set<string>>;
+  // Whose turn it is right now (turn-based play, both modes). null until game start.
+  currentTurnPlayerId: string | null;
 }
 
 const roomStates = new Map<string, RoomGameState>();
@@ -27,7 +29,17 @@ export function initRoomState(roomId: string, bossHp: number): void {
     playerPositions: new Map(),
     teleportCounts: new Map(),
     pendingItemEffects: new Map(),
+    currentTurnPlayerId: null,
   });
+}
+
+export function getCurrentTurn(roomId: string): string | null {
+  return roomStates.get(roomId)?.currentTurnPlayerId ?? null;
+}
+
+export function setCurrentTurn(roomId: string, playerId: string | null): void {
+  const state = roomStates.get(roomId);
+  if (state) state.currentTurnPlayerId = playerId;
 }
 
 /** Arm a one-shot item effect (e.g. "free_move") for a player. */

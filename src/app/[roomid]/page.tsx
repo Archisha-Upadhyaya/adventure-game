@@ -81,6 +81,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   >(null);
   // Mage Teleport toggle — when ON, the controlled Mage's next move(s) teleport.
   const [teleportActive, setTeleportActive] = useState(false);
+  // Whose turn it is (turn-based play, both modes). null until the game starts.
+  const [currentTurnPlayerId, setCurrentTurnPlayerId] = useState<string | null>(null);
   // Navigator / Rogue interactive ability flows
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [scoutItems, setScoutItems] = useState<{ item_id: string }[] | null>(null);
@@ -98,11 +100,23 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     narratingRef.current = narrating;
   }, [narrating]);
 
-  // Refs so the (rarely re-registered) socket callbacks see live local-mode state.
+  // Refs so the socket callbacks (registered once) always see live state.
   const localRollRef = useRef(localRoll);
   useEffect(() => {
     localRollRef.current = localRoll;
   }, [localRoll]);
+  const localModeRef = useRef(localMode);
+  useEffect(() => {
+    localModeRef.current = localMode;
+  }, [localMode]);
+  const currentPlayerRef = useRef(currentPlayer);
+  useEffect(() => {
+    currentPlayerRef.current = currentPlayer;
+  }, [currentPlayer]);
+  const usernameRef = useRef(username);
+  useEffect(() => {
+    usernameRef.current = username;
+  }, [username]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -140,10 +154,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           data.players.find((p) => p.id === data.active_player_id) ?? data.players[0] ?? null;
         setCurrentPlayer(active);
       }),
-      on("game:local-active" as any, (data: { active_player_id: string }) => {
-        // Turn rotated to the next player (server-driven). Reflect it locally.
-        setActivePlayerId(data.active_player_id);
-        setTeleportActive(false);
+      on("game:turn" as any, (data: { player_id: string }) => {
+        // Turn-based (both modes): the server announces whose turn it is.
+        setCurrentTurnPlayerId(data.player_id);
+        // In local hotseat the device follows the turn to the active player.
+        if (localModeRef.current) {
+          setActivePlayerId(data.player_id);
+          setTeleportActive(false);
+        }
       }),
       on("game:state", (state) => {
         setGameState(state);
@@ -155,7 +173,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         });
       }),
       on("game:player-joined", (data) => {
-        if (!currentPlayer && data.player.username === username) {
+        if (!currentPlayerRef.current && data.player.username === usernameRef.current) {
           setCurrentPlayer(data.player);
         }
       }),
@@ -169,7 +187,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
             result: data.roll,
             regionName: data.region_name,
           });
-          setTimeout(() => setLocalRoll(null), 2200);
+          // +1s vs. the old 2200 because the die now tumbles ~1s longer before reveal.
+          setTimeout(() => setLocalRoll(null), 3200);
           return;
         }
         // Online: resolve the current player's id lazily (it may not be set yet on first join).
@@ -177,7 +196,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           if (prev && prev.id === data.player_id) {
             setStartRoll(data.roll);
             setStartRegionName(data.region_name);
-            setTimeout(() => setNeedRoll(false), 2200);
+            setTimeout(() => setNeedRoll(false), 3200);
             return { ...prev, region_id: data.region_id };
           }
           return prev;
@@ -325,23 +344,52 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }),
     ];
     return () => cleanups.forEach((fn) => fn());
-  }, [on, currentPlayer, username, speak, stopAll]);
+    // Registered once; callbacks read live state via refs above.
+  }, [on, speak, stopAll]);
 
-  // Auto-rejoin
+  // What we'll (re)send to join: a saved username form submission. The rejoin token
+  // (if any) is read fresh from localStorage each connect and always preferred.
+  const joinIntentRef = useRef<{ username?: string } | null>(null);
+  // Whether we've already sent a join on the CURRENT socket connection.
+  const joinedThisConnRef = useRef(false);
+
+  // If we already hold a rejoin token, treat the page as "joined" up front so the
+  // returning host/player sees the loading screen — never the username prompt again.
   useEffect(() => {
-    const token = localStorage.getItem("rejoin_token");
-    if (token && !joined && connected) {
-      emit("join-room" as any, { room_code: roomid, username: "", rejoin_token: token });
+    if (typeof window !== "undefined" && localStorage.getItem("rejoin_token")) {
       setJoined(true);
     }
-  }, [connected, joined, emit, roomid]);
+  }, []);
+
+  // (Re)join on every fresh socket connection. This is the key fix: when the socket
+  // drops and reconnects, the new connection re-sends the join so the server resends
+  // the world state — otherwise the page is stuck on "Setting Up the World".
+  useEffect(() => {
+    if (!connected) {
+      joinedThisConnRef.current = false; // dropped — allow re-join on next connect
+      return;
+    }
+    if (joinedThisConnRef.current) return;
+    const token = typeof window !== "undefined" ? localStorage.getItem("rejoin_token") : null;
+    if (token) {
+      emit("join-room" as any, { room_code: roomid, username: "", rejoin_token: token });
+      joinedThisConnRef.current = true;
+      setJoined(true);
+    } else if (joinIntentRef.current?.username) {
+      emit("join-room" as any, { room_code: roomid, username: joinIntentRef.current.username });
+      joinedThisConnRef.current = true;
+      setJoined(true);
+    }
+  }, [connected, emit, roomid]);
 
   const handleJoin = useCallback(() => {
     if (username.trim().length < 2) {
       setError("Username must be at least 2 characters");
       return;
     }
+    joinIntentRef.current = { username: username.trim() };
     emit("join-room" as any, { room_code: roomid, username: username.trim() });
+    joinedThisConnRef.current = true;
     setJoined(true);
     setError("");
   }, [emit, roomid, username]);
@@ -391,29 +439,40 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     return false;
   }, []);
 
+  // Turn-based gate. Local hotseat always controls the active player, so it's always
+  // "your turn"; online players act only when the turn pointer is on them.
+  const notMyTurn = useCallback(() => {
+    if (localMode || !currentTurnPlayerId) return false;
+    if (currentPlayerRef.current && currentPlayerRef.current.id !== currentTurnPlayerId) {
+      toast("Hold on — it's not your turn.", { icon: "⏳", style: { ...toastStyle, color: "#fbbf24" }, duration: 1500 });
+      return true;
+    }
+    return false;
+  }, [localMode, currentTurnPlayerId]);
+
   const handleMove = useCallback(
     (regionId: string) => {
       if (!gameState || gameState.room.status !== "playing") return;
-      if (blockedByNarration()) return;
+      if (blockedByNarration() || notMyTurn()) return;
       const teleport = teleportActive && currentPlayer?.role === "MAGE";
       emit("player-move" as any, { target_region_id: regionId, teleport });
     },
-    [emit, gameState, blockedByNarration, teleportActive, currentPlayer]
+    [emit, gameState, blockedByNarration, notMyTurn, teleportActive, currentPlayer]
   );
 
   const handleAttack = useCallback(() => {
-    if (blockedByNarration()) return;
+    if (blockedByNarration() || notMyTurn()) return;
     emit("boss-attack" as any);
-  }, [emit, blockedByNarration]);
+  }, [emit, blockedByNarration, notMyTurn]);
 
   const handleStay = useCallback(() => {
-    if (blockedByNarration()) return;
+    if (blockedByNarration() || notMyTurn()) return;
     emit("game:stay");
-  }, [emit, blockedByNarration]);
+  }, [emit, blockedByNarration, notMyTurn]);
 
   const handleUseAbility = useCallback(
     (ability: string, targetPlayerId?: string, choice?: string) => {
-      if (blockedByNarration()) return;
+      if (blockedByNarration() || notMyTurn()) return;
       // Teleport is a client-side toggle (no server call): while ON the Mage's
       // moves teleport for an escalating flat stamina cost.
       if (ability === "teleport") {
@@ -443,18 +502,19 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }
       emit("use-ability" as any, { ability, target_player_id: targetPlayerId, choice });
     },
-    [emit, blockedByNarration]
+    [emit, blockedByNarration, notMyTurn]
   );
 
   const handleUseItem = useCallback(
     (itemId: string) => {
+      if (notMyTurn()) return;
       if (itemId === "mystic_potion") {
         setUseItemChoice("mystic_potion");
         return;
       }
       emit("use-item" as any, { item_id: itemId });
     },
-    [emit]
+    [emit, notMyTurn]
   );
 
   const handleMysticPotionChoice = useCallback(
@@ -883,6 +943,10 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   // Everyone has a starting region — used to gate the local "Start Game" button.
   const allRolled = !!gameState && gameState.players.every((p) => p.region_id);
 
+  // Turn-based: whose turn, and whether this client may act right now.
+  const turnPlayerName = gameState?.players.find((p) => p.id === currentTurnPlayerId)?.username ?? null;
+  const isMyTurn = localMode || !currentTurnPlayerId || currentPlayer?.id === currentTurnPlayerId;
+
   // Main game view
   return (
     <div className="relative w-full h-screen bg-zinc-950 text-zinc-100 font-sans overflow-hidden">
@@ -1046,17 +1110,27 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   <span className="text-zinc-500"> ({currentPlayer.hp} HP · {currentPlayer.stamina} Stam)</span>
                 </span>
               )}
+              {!localMode && currentTurnPlayerId && (
+                <span className={`ml-2 text-xs font-normal ${isMyTurn ? "text-green-400" : "text-amber-300"}`}>
+                  · {isMyTurn ? "Your turn" : `Waiting for ${turnPlayerName ?? "…"}`}
+                </span>
+              )}
             </h3>
+            {!isMyTurn && (
+              <p className="mb-2 text-xs text-zinc-500">It&rsquo;s {turnPlayerName ?? "another hero"}&rsquo;s turn — sit tight.</p>
+            )}
             <div className="space-y-2">
               <button
                 onClick={handleAttack}
-                className="w-full py-2 px-4 bg-red-600/20 hover:bg-red-600/40 border border-red-600/30 rounded text-red-400 text-sm font-medium transition-colors"
+                disabled={!isMyTurn}
+                className="w-full py-2 px-4 bg-red-600/20 hover:bg-red-600/40 border border-red-600/30 rounded text-red-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-red-600/20"
               >
                 ⚔️ Attack Boss
               </button>
               <button
                 onClick={handleStay}
-                className="w-full py-2 px-4 bg-sky-600/20 hover:bg-sky-600/40 border border-sky-600/30 rounded text-sky-400 text-sm font-medium transition-colors"
+                disabled={!isMyTurn}
+                className="w-full py-2 px-4 bg-sky-600/20 hover:bg-sky-600/40 border border-sky-600/30 rounded text-sky-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-sky-600/20"
               >
                 💤 Rest (+stamina)
               </button>
@@ -1134,7 +1208,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         <ActionBar
           player={currentPlayer}
           players={gameState.players}
-          disabled={narrating}
+          disabled={narrating || !isMyTurn}
           teleportActive={teleportActive}
           onUseAbility={handleUseAbility}
           onUseItem={(itemId) => handleUseItem(itemId)}

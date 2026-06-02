@@ -58,6 +58,7 @@ export function DiceRoller({
   const [face, setFace] = useState(1);
   const [rolling, setRolling] = useState(false);
   const [clicked, setClicked] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Tumble faces while waiting for the server result.
@@ -72,13 +73,17 @@ export function DiceRoller({
     };
   }, [rolling]);
 
-  // When the authoritative result lands, stop tumbling and show it.
+  // When the authoritative result lands, keep the die tumbling ~1s longer for
+  // suspense, then settle on the result.
   useEffect(() => {
-    if (result != null) {
+    if (result == null) return;
+    const t = setTimeout(() => {
       if (intervalRef.current) clearInterval(intervalRef.current);
       setRolling(false);
       setFace(result);
-    }
+      setRevealed(true);
+    }, 1000);
+    return () => clearTimeout(t);
   }, [result]);
 
   const handleClick = () => {
@@ -94,7 +99,7 @@ export function DiceRoller({
         {playerName ? `${playerName}, roll for your start` : "Roll for your start"}
       </h1>
       <p className="text-zinc-400 mb-8 text-center max-w-sm">
-        {result == null
+        {!revealed
           ? "Click the die to roll. Fate decides where your journey in the Schattenreich begins."
           : `${playerName ?? "You"} rolled a ${result}!`}
       </p>
@@ -110,7 +115,7 @@ export function DiceRoller({
         <DieFace value={face} size={120} />
       </button>
 
-      {result != null && regionName && (
+      {revealed && regionName && (
         <div className="mt-8 text-center animate-[fadeIn_0.4s_ease]">
           <p className="text-zinc-400 text-sm">Your journey begins at</p>
           <p className="text-2xl font-bold text-amber-300">{regionName}</p>
