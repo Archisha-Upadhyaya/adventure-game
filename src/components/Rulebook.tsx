@@ -123,7 +123,7 @@ const sections: Section[] = [
     body: (
       <div className="space-y-1.5">
         <p>
-          Every hero begins with <b>100 HP</b> and <b>100 Stamina</b>. When you join, you
+          Every hero begins with <b>100 HP</b>. When you join, you
           <b> roll a die</b> — click the die to roll and your starting location is chosen by
           the result.
         </p>
@@ -136,16 +136,16 @@ const sections: Section[] = [
   },
   {
     key: "movement",
-    title: "Movement & Stamina",
+    title: "Turns & Action Points",
     icon: icons.boot,
     body: (
       <div className="space-y-1.5">
-        <Row k="Move to adjacent region" v="-5 Stamina" />
-        <Row k="Rogue movement" v="-3 Stamina" />
-        <Row k="Rest (stay in place)" v="+10 Stamina" />
+        <Row k="Move to adjacent region" v="1 AP" />
+        <Row k="Search / Investigate / Observe / Talk / Pray / Trade" v="1 AP" />
+        <Row k="Role ability / Attack Boss / Rest" v="1 AP" />
         <p className="text-zinc-400">
-          Movement spends <b>Stamina</b>, never HP. You may move as many times as your stamina
-          allows. Resting restores stamina but never HP.
+          AP refreshes at the start of each turn. Unused AP is lost when the turn ends.
+          Most roles start with 3 AP; Rogues start with 5 AP.
         </p>
       </div>
     ),
@@ -156,12 +156,12 @@ const sections: Section[] = [
     icon: icons.bolt,
     body: (
       <div className="space-y-1.5">
-        <Row k="Camp / Outpost" v="+15 Stamina" />
-        <Row k="Village" v="+20 Stamina" />
-        <Row k="Temple / Shrine" v="+25 Stamina" />
+        <Row k="Camp / Outpost" v="HP recovery" />
+        <Row k="Village" v="Rest / Talk / Trade" />
+        <Row k="Temple / Shrine" v="Pray / Blessing / Search" />
         <p className="text-zinc-400">
-          Healing locations restore <b>Stamina</b>. They do not restore HP unless a role or item
-          specifically allows it.
+          Healing and region actions are deterministic. AI may narrate outcomes, but never decides
+          rules, rewards, or completion.
         </p>
       </div>
     ),
@@ -242,15 +242,15 @@ const sections: Section[] = [
           <p className="text-amber-300 font-semibold">How to use abilities</p>
           <p className="text-zinc-400">
             Open the <b>Abilities</b> panel and click an ability. Some are passive (Warrior
-            toxic resistance, Rogue cheap movement); active ones are one-use per game or have a
+            toxic resistance, Rogue extra AP); active ones are one-use per game or have a
             cost.
           </p>
         </div>
         <ul className="space-y-1 text-zinc-300">
           <li><b>Warrior</b> — +1 boss rolls, halves toxic damage.</li>
-          <li><b>Mage</b> — Activate Teleport to move any distance for a flat stamina toll that climbs 5/10/15… per teleport used; can rewind the last move.</li>
-          <li><b>Healer</b> — Full heal/revive once, transfer HP, +temple stamina.</li>
-          <li><b>Rogue</b> — Cheap movement, reveal one hidden item.</li>
+          <li><b>Mage</b> — Can rewind the last move and reroll.</li>
+          <li><b>Healer</b> — Full heal/revive once, transfer HP.</li>
+          <li><b>Rogue</b> — 5 AP per turn, reveal one hidden item.</li>
           <li><b>Navigator</b> — Ask if a route is safe, reveal a nearby location.</li>
           <li><b>Hunter</b> — Attack Boss from adjacent tiles, Forest heals allies.</li>
         </ul>

@@ -1,5 +1,6 @@
-import type { HiddenItem, ToxicRegion, HealingRegion, ItemId } from "@/types/game";
+import type { HiddenItem, ToxicRegion, HealingRegion, ItemId, QuestInstance } from "@/types/game";
 import regionsData from "@/data/regions.json";
+import { QUEST_REWARDS, QUEST_TEMPLATES } from "./quest-templates";
 
 interface Region {
   id: string;
@@ -16,6 +17,8 @@ interface WorldDetails {
   hidden_items: HiddenItem[];
   toxic_regions: ToxicRegion[];
   healing_regions: HealingRegion[];
+  quests: QuestInstance[];
+  old_lady_region: string;
   boss_name: string;
   boss_lore: string;
   world_lore: string;
@@ -243,6 +246,30 @@ function generateWorldLore(bossName: string, bossRegionName: string): string {
   return `${pick(intros)} ${pick(middles)} ${pick(closings)}`;
 }
 
+function generateQuests(): QuestInstance[] {
+  const usedTriples = new Set<string>();
+  return QUEST_TEMPLATES.map((template, index) => {
+    let picked = shuffle(regions).slice(0, 3);
+    let key = picked.map((r) => r.id).join(":");
+    while (usedTriples.has(key)) {
+      picked = shuffle(regions).slice(0, 3);
+      key = picked.map((r) => r.id).join(":");
+    }
+    usedTriples.add(key);
+
+    return {
+      id: `${template.id}-${index + 1}`,
+      template_id: template.id,
+      type: template.type,
+      title: template.title,
+      giver_region_id: picked[0].id,
+      clue_region_id: picked[1].id,
+      final_region_id: picked[2].id,
+      reward: QUEST_REWARDS[index % QUEST_REWARDS.length],
+    };
+  });
+}
+
 export function generateWorld(): WorldDetails {
   // 1. Place boss
   const boss = generateBoss();
@@ -271,6 +298,7 @@ export function generateWorld(): WorldDetails {
   // 6. World lore
   const bossRegion = regions.find((r) => r.id === boss.regionId);
   const worldLore = generateWorldLore(boss.name, bossRegion?.name || "the unknown");
+  const oldLadyStart = pick(regions).id;
 
   return {
     boss_region: boss.regionId,
@@ -278,6 +306,8 @@ export function generateWorld(): WorldDetails {
     hidden_items: hiddenItems,
     toxic_regions: toxicRegions,
     healing_regions: healingRegions,
+    quests: generateQuests(),
+    old_lady_region: oldLadyStart,
     boss_name: boss.name,
     boss_lore: boss.lore,
     world_lore: worldLore,

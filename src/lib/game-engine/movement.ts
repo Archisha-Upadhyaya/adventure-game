@@ -1,5 +1,4 @@
 import type { Player, Region, Point } from "@/types/game";
-import { MOVEMENT_COST_DEFAULT, MOVEMENT_COST_ROGUE } from "@/data/game-rules";
 import regionsData from "@/data/regions.json";
 
 export function getRegions(): Region[] {
@@ -45,17 +44,12 @@ export function getRegionAtPoint(point: Point): Region | null {
   return null;
 }
 
-export function getMovementCost(player: Player): number {
-  return player.role === "ROGUE" ? MOVEMENT_COST_ROGUE : MOVEMENT_COST_DEFAULT;
-}
-
 export function canMove(
   player: Player,
   targetRegionId: string
 ): { allowed: boolean; reason?: string } {
   if (player.hp <= 0) return { allowed: false, reason: "Player is defeated" };
-  const cost = getMovementCost(player);
-  if (player.hp <= cost) return { allowed: false, reason: "Not enough HP to move" };
+  if ((player.ap ?? 0) < 1) return { allowed: false, reason: "Not enough AP to move" };
   if (player.region_id === targetRegionId)
     return { allowed: false, reason: "Already in this region" };
   const region = getRegionById(targetRegionId);

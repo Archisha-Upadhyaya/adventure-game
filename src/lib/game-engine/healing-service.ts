@@ -1,13 +1,12 @@
 import type { Player, WorldEntity, HealingEffectResult } from '@/types/game';
-import { Role, MAX_HP, MAX_STAMINA } from '@/types/game';
+import { Role, MAX_HP } from '@/types/game';
 import { getPlayer, addRoomEvent, updatePlayer } from './room-service';
 import { isAbilityUsed, markAbilityUsed } from './game-state-store';
-import { HEALER_TEMPLE_BONUS_STAMINA } from '@/data/game-rules';
 import regionsData from '@/data/regions.json';
 
 /**
  * Healing locations (Camp/Village/Temple/Shrine) restore HP on entry.
- * Stamina is recovered separately by resting in non-toxic regions.
+ * AP refreshes only at turn start; healing never restores AP.
  */
 export async function resolveHealing(
   playerId: string,
@@ -29,7 +28,7 @@ export async function resolveHealing(
   // Healer + the right relics top up the heal a little.
   const region = getRegionById(regionId);
   if (player.role === Role.HEALER && region?.type === 'shrine') {
-    totalHealing += HEALER_TEMPLE_BONUS_STAMINA;
+    totalHealing += 10;
   }
   if (player.role === Role.HEALER && player.inventory.includes('divine_amulet')) {
     totalHealing += 10;
@@ -121,7 +120,7 @@ function getRegionById(regionId: string) {
   return regionsData.regions.find((r) => r.id === regionId) ?? null;
 }
 
-/** Stamina a player would recover by resting in the given healing region. */
+/** HP a player would recover from a healing region. */
 export function calculateRegionHealing(
   player: Player,
   region: { id: string; type: string; healing: number },
@@ -130,11 +129,6 @@ export function calculateRegionHealing(
   let restore = region.healing;
   const healingRegion = healingRegions.find((h) => h.region_id === region.id);
   if (healingRegion) restore = healingRegion.healing;
-  if (player.role === "HEALER" && region.type === "shrine") restore += HEALER_TEMPLE_BONUS_STAMINA;
+  if (player.role === "HEALER" && region.type === "shrine") restore += 10;
   return restore;
-}
-
-/** Clamp restored stamina to the max. */
-export function applyStaminaRestore(player: Player, amount: number): number {
-  return Math.min(MAX_STAMINA, player.stamina + amount);
 }

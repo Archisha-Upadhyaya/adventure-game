@@ -14,6 +14,9 @@ import type {
   BossCombatResult,
   HiddenItem,
   RoleId,
+  QuestInstance,
+  QuestReward,
+  RegionActionId,
 } from "@/types/game";
 import { ROLES, ITEMS } from "@/data/game-rules";
 import regionsData from "@/data/regions.json";
@@ -42,6 +45,15 @@ const roleColors: Record<string, string> = {
   HUNTER: "#f59e0b",
 };
 
+const roleBaseAp: Record<RoleId, number> = {
+  WARRIOR: 3,
+  MAGE: 3,
+  HEALER: 3,
+  NAVIGATOR: 3,
+  HUNTER: 3,
+  ROGUE: 5,
+};
+
 function getPlayerColor(player: Player): string {
   return player.role ? roleColors[player.role] || "#a1a1aa" : "#a1a1aa";
 }
@@ -50,6 +62,18 @@ function regionNameById(id: string): string {
   const r = (regionsData.regions as any[]).find((x) => x.id === id);
   return r?.name || `Region ${id}`;
 }
+
+const regionActionsByType: Record<string, { id: RegionActionId; label: string }[]> = {
+  forest: [{ id: "search", label: "Search" }, { id: "hunt", label: "Hunt" }, { id: "scout", label: "Scout" }],
+  village: [{ id: "talk", label: "Talk" }, { id: "rest", label: "Rest" }, { id: "trade", label: "Trade" }],
+  shrine: [{ id: "pray", label: "Pray" }, { id: "blessing", label: "Blessing" }, { id: "search", label: "Search" }],
+  frozen: [{ id: "search", label: "Search" }, { id: "investigate", label: "Investigate" }, { id: "endure", label: "Endure" }],
+  desert: [{ id: "search_ruins", label: "Search Ruins" }, { id: "follow_tracks", label: "Follow Tracks" }],
+  swamp: [{ id: "explore", label: "Explore" }, { id: "gather_herbs", label: "Gather Herbs" }],
+  plateau: [{ id: "observe", label: "Observe" }, { id: "mine", label: "Mine" }],
+  volcano: [{ id: "search_lava_cave", label: "Search Lava Cave" }, { id: "forge", label: "Forge" }],
+  beach: [{ id: "search_shore", label: "Search Shore" }, { id: "fish", label: "Fish" }],
+};
 
 export default function RoomPage({ params }: { params: Promise<{ roomid: string }> }) {
   const { roomid } = use(params);
@@ -80,8 +104,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const [localRoll, setLocalRoll] = useState<
     { playerId: string; name: string; result: number | null; regionName: string | null } | null
   >(null);
-  // Mage Teleport toggle — when ON, the controlled Mage's next move(s) teleport.
-  const [teleportActive, setTeleportActive] = useState(false);
   // Whose turn it is (turn-based play, both modes). null until the game starts.
   const [currentTurnPlayerId, setCurrentTurnPlayerId] = useState<string | null>(null);
   // Navigator / Rogue interactive ability flows
@@ -92,6 +114,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     | { step: "guess"; kind: "boss" | "treasure"; hint: string }
     | null
   >(null);
+  const [questOffer, setQuestOffer] = useState<{ quest: QuestInstance; reward: QuestReward } | null>(null);
+  const [oldLadyPrompt, setOldLadyPrompt] = useState<string | null>(null);
   // Intro cinematic phases: "pending" (clouds cover the map, pre-start),
   // "playing" (narrator delivers the opening, clouds still up), "done" (parted/gone).
   // Default "done" so a rejoin shows the map immediately; the init effect flips it to
@@ -226,7 +250,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         // In local hotseat the device follows the turn to the active player.
         if (localModeRef.current) {
           setActivePlayerId(data.player_id);
-          setTeleportActive(false);
         }
       }),
       on("game:state", (state) => {
@@ -365,17 +388,32 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           return { ...prev, hp: data.hp };
         });
       }),
-      on("game:stamina-updated" as any, (data: { player_id: string; stamina: number }) => {
+      on("game:ap-updated" as any, (data: { player_id: string; ap: number; max_ap: number }) => {
         setCurrentPlayer((prev) => {
           if (!prev || prev.id !== data.player_id) return prev;
-          const diff = data.stamina - prev.stamina;
+          const diff = data.ap - prev.ap;
           if (diff < 0) {
-            toast(`${diff} Stamina`, { icon: "👟", style: { ...toastStyle, color: "#60a5fa" }, duration: 2500 });
+            toast(`${diff} AP`, { icon: "⚡", style: { ...toastStyle, color: "#60a5fa" }, duration: 2500 });
           } else if (diff > 0) {
-            toast(`+${diff} Stamina`, { icon: "✨", style: { ...toastStyle, color: "#38bdf8" }, duration: 2500 });
+            toast(`+${diff} AP`, { icon: "✨", style: { ...toastStyle, color: "#38bdf8" }, duration: 2500 });
           }
-          return { ...prev, stamina: data.stamina };
+          return { ...prev, ap: data.ap };
         });
+      }),
+      on("game:quest-offered" as any, (data: { quest: QuestInstance; reward: QuestReward }) => {
+        setQuestOffer({ quest: data.quest, reward: data.reward });
+        toast(`Quest offered: ${data.quest.title}`, { icon: "📜", style: { ...toastStyle, color: "#fbbf24" } });
+      }),
+      on("game:quest-updated" as any, (data: { message: string }) => {
+        setQuestOffer(null);
+        toast(data.message, { icon: "📜", style: { ...toastStyle, color: "#fbbf24" }, duration: 5000 });
+      }),
+      on("game:region-action" as any, (data: { message: string }) => {
+        toast(data.message, { icon: "🧭", style: { ...toastStyle, color: "#93c5fd" }, duration: 5000 });
+      }),
+      on("game:old-lady" as any, (data: { message: string }) => {
+        setOldLadyPrompt(data.message);
+        toast(data.message, { icon: "🧓", style: { ...toastStyle, color: "#fbbf24" }, duration: 7000 });
       }),
       on("rejoin-token" as any, (data: { rejoin_token: string }) => {
         localStorage.setItem("rejoin_token", data.rejoin_token);
@@ -539,10 +577,9 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     (regionId: string) => {
       if (!gameState || gameState.room.status !== "playing") return;
       if (introPhaseRef.current !== "done" || blockedByNarration() || notMyTurn()) return;
-      const teleport = teleportActive && currentPlayer?.role === "MAGE";
-      emit("player-move" as any, { target_region_id: regionId, teleport });
+      emit("player-move" as any, { target_region_id: regionId });
     },
-    [emit, gameState, blockedByNarration, notMyTurn, teleportActive, currentPlayer]
+    [emit, gameState, blockedByNarration, notMyTurn]
   );
 
   const handleAttack = useCallback(() => {
@@ -555,6 +592,24 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     emit("game:stay");
   }, [emit, blockedByNarration, notMyTurn]);
 
+  const handleEndTurn = useCallback(() => {
+    if (blockedByNarration() || notMyTurn()) return;
+    emit("game:end-turn" as any);
+  }, [emit, blockedByNarration, notMyTurn]);
+
+  const handleRegionAction = useCallback(
+    (action: RegionActionId) => {
+      if (blockedByNarration() || notMyTurn()) return;
+      emit("region:action" as any, { action });
+    },
+    [emit, blockedByNarration, notMyTurn]
+  );
+
+  const handleOldLadySpeak = useCallback(() => {
+    if (blockedByNarration() || notMyTurn()) return;
+    emit("old-lady:speak" as any);
+  }, [emit, blockedByNarration, notMyTurn]);
+
   const handleSurrender = useCallback(() => {
     if (confirm("Are you sure you want to surrender? This will end the game in defeat for everyone.")) {
       emit("game:surrender" as any);
@@ -564,20 +619,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const handleUseAbility = useCallback(
     (ability: string, targetPlayerId?: string, choice?: string) => {
       if (introPhaseRef.current !== "done" || blockedByNarration() || notMyTurn()) return;
-      // Teleport is a client-side toggle (no server call): while ON the Mage's
-      // moves teleport for an escalating flat stamina cost.
-      if (ability === "teleport") {
-        setTeleportActive((on) => {
-          const next = !on;
-          toast(next ? "Teleport armed — your next move warps you there." : "Teleport disarmed.", {
-            icon: "✨",
-            style: { ...toastStyle, color: "#c4b5fd" },
-            duration: 2000,
-          });
-          return next;
-        });
-        return;
-      }
       // Interactive flows open a picker first; the rest fire straight away.
       if (ability === "survey") {
         setSurveyOpen(true);
@@ -1037,6 +1078,10 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   // Turn-based: whose turn, and whether this client may act right now.
   const turnPlayerName = gameState?.players.find((p) => p.id === currentTurnPlayerId)?.username ?? null;
   const isMyTurn = localMode || !currentTurnPlayerId || currentPlayer?.id === currentTurnPlayerId;
+  const currentRegion = currentPlayer?.region_id
+    ? (regionsData.regions as Region[]).find((region) => region.id === currentPlayer.region_id) ?? null
+    : null;
+  const currentRegionActions = currentRegion ? regionActionsByType[currentRegion.type] ?? [{ id: "search" as const, label: "Search" }] : [];
 
   // Main game view
   return (
@@ -1141,24 +1186,24 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
               <div>
                 <div className="flex justify-between text-sm mb-1">
                   <span className="text-zinc-400">❤️ HP</span>
-                  <span className="text-red-400">{currentPlayer.hp}/100</span>
+                  <span className="text-red-400">{currentPlayer.hp}/{100 + (currentPlayer.max_hp_bonus ?? 0)}</span>
                 </div>
                 <div className="h-2 bg-zinc-900/70 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-red-500 transition-all"
-                    style={{ width: `${Math.max(0, currentPlayer.hp)}%` }}
+                    style={{ width: `${Math.max(0, (currentPlayer.hp / (100 + (currentPlayer.max_hp_bonus ?? 0))) * 100)}%` }}
                   />
                 </div>
               </div>
               <div>
                 <div className="flex justify-between text-sm mb-1">
-                  <span className="text-zinc-400">👟 Stamina</span>
-                  <span className="text-sky-400">{currentPlayer.stamina}/100</span>
+                  <span className="text-zinc-400">⚡ AP</span>
+                  <span className="text-sky-400">{currentPlayer.ap}/{currentPlayer.role ? roleBaseAp[currentPlayer.role] + (currentPlayer.max_ap_bonus ?? 0) : 0}</span>
                 </div>
                 <div className="h-2 bg-zinc-900/70 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-sky-500 transition-all"
-                    style={{ width: `${Math.max(0, currentPlayer.stamina)}%` }}
+                    style={{ width: `${Math.max(0, Math.min(100, (currentPlayer.ap / Math.max(1, currentPlayer.role ? roleBaseAp[currentPlayer.role] + (currentPlayer.max_ap_bonus ?? 0) : 1)) * 100))}%` }}
                   />
                 </div>
               </div>
@@ -1206,7 +1251,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
               {localMode && (
                 <span className="ml-2 text-xs font-normal text-amber-300">
                   · {currentPlayer.username}
-                  <span className="text-zinc-500"> ({currentPlayer.hp} HP · {currentPlayer.stamina} Stam)</span>
+                  <span className="text-zinc-500"> ({currentPlayer.hp} HP · {currentPlayer.ap} AP)</span>
                 </span>
               )}
               {!localMode && currentTurnPlayerId && (
@@ -1231,7 +1276,33 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                 disabled={!isMyTurn}
                 className="w-full py-2 px-4 bg-sky-600/20 hover:bg-sky-600/40 border border-sky-600/30 rounded text-sky-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-sky-600/20"
               >
-                💤 Rest (+stamina)
+                💤 Rest (+HP)
+              </button>
+              {currentRegionActions.map((action) => (
+                <button
+                  key={action.id}
+                  onClick={() => handleRegionAction(action.id)}
+                  disabled={!isMyTurn}
+                  className="w-full py-2 px-4 bg-indigo-600/20 hover:bg-indigo-600/40 border border-indigo-600/30 rounded text-indigo-200 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-indigo-600/20"
+                >
+                  {action.label} <span className="text-xs text-zinc-500">1 AP</span>
+                </button>
+              ))}
+              {oldLadyPrompt && (
+                <button
+                  onClick={handleOldLadySpeak}
+                  disabled={!isMyTurn}
+                  className="w-full py-2 px-4 bg-amber-600/20 hover:bg-amber-600/40 border border-amber-600/30 rounded text-amber-200 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  🧓 Speak to Old Lady
+                </button>
+              )}
+              <button
+                onClick={handleEndTurn}
+                disabled={!isMyTurn}
+                className="w-full py-2 px-4 bg-zinc-700/30 hover:bg-zinc-700/50 border border-zinc-600/40 rounded text-zinc-300 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                End Turn
               </button>
             </div>
           </div>
@@ -1252,7 +1323,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   <th className="text-left pb-1"></th>
                   <th className="text-left pb-1">Hero</th>
                   <th className="text-right pb-1">HP</th>
-                  <th className="text-right pb-1">Stam</th>
+                  <th className="text-right pb-1">AP</th>
                 </tr>
               </thead>
               <tbody>
@@ -1284,13 +1355,36 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                         {p.hp}
                       </td>
                       <td className="text-right py-0.5 pr-1 text-zinc-400">
-                        {p.stamina}
+                        {p.ap}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {questOffer && (
+          <div className="bg-amber-950/40 rounded-lg border border-amber-700/50 p-4">
+            <h3 className="font-semibold text-amber-200">Quest: {questOffer.quest.title}</h3>
+            <p className="mt-1 text-sm text-zinc-300">“A local needs help. Do you accept?”</p>
+            <p className="mt-2 text-xs uppercase tracking-wider text-zinc-500">Reward</p>
+            <p className="text-sm text-amber-300">{questOffer.reward.label}</p>
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
+                className="flex-1 rounded bg-emerald-600/30 px-3 py-2 text-sm text-emerald-200 hover:bg-emerald-600/50"
+              >
+                Accept
+              </button>
+              <button
+                onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
+                className="flex-1 rounded bg-red-600/25 px-3 py-2 text-sm text-red-200 hover:bg-red-600/40"
+              >
+                Reject
+              </button>
+            </div>
           </div>
         )}
 
@@ -1319,7 +1413,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           player={currentPlayer}
           players={gameState.players}
           disabled={narrating || !isMyTurn}
-          teleportActive={teleportActive}
           onUseAbility={handleUseAbility}
           onUseItem={(itemId) => handleUseItem(itemId)}
           scoutItems={scoutItems}

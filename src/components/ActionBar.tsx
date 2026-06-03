@@ -25,8 +25,8 @@ const ROLE_ABILITIES: Record<RoleId, AbilitySlot[]> = {
     { key: "iron_skin", label: "Iron Skin", icon: "🛡️", active: false, mode: "self", hint: "Always on · toxic-region damage halved" },
   ],
   MAGE: [
-    { key: "teleport", label: "Teleport", icon: "✨", active: true, mode: "self", hint: "Toggle ON, then move any distance for a flat stamina toll. Each teleport used costs more — 5, then 10, then 15… Toggle OFF to move normally." },
     { key: "rewind", label: "Rewind", icon: "⏪", active: true, mode: "self", hint: "Undo your last move — return to the state before it" },
+    { key: "reroll", label: "Reroll", icon: "🎲", active: false, mode: "self", hint: "Always on · reroll once when the boss is winning" },
   ],
   HEALER: [
     { key: "transfer-hp", label: "Mend Ally", icon: "➕", active: true, mode: "target-slider", hint: "Give some of your HP to an ally (drag to choose how much)" },
@@ -34,7 +34,7 @@ const ROLE_ABILITIES: Record<RoleId, AbilitySlot[]> = {
   ],
   ROGUE: [
     { key: "scout", label: "Scout", icon: "🔍", active: true, mode: "self", hint: "Pick an unfound item to reveal which region holds it (once per game)" },
-    { key: "swift_step", label: "Swift Step", icon: "👟", active: false, mode: "self", hint: "Always on · each region crossed costs only 3 stamina" },
+    { key: "swift_step", label: "Swift Step", icon: "👟", active: false, mode: "self", hint: "Always on · starts each turn with 5 AP" },
   ],
   NAVIGATOR: [
     { key: "survey", label: "Survey", icon: "🧭", active: true, mode: "self", hint: "Spend your turn to learn any region's effect (no movement)" },
@@ -165,7 +165,6 @@ export function ActionBar({
   player,
   players,
   disabled,
-  teleportActive,
   onUseAbility,
   onUseItem,
   scoutItems,
@@ -175,7 +174,6 @@ export function ActionBar({
   player: Player;
   players: Player[];
   disabled: boolean;
-  teleportActive?: boolean;
   onUseAbility: (ability: string, targetPlayerId?: string, choice?: string) => void;
   onUseItem: (itemId: ItemId) => void;
   scoutItems: { item_id: string }[] | null;
@@ -252,8 +250,7 @@ export function ActionBar({
                   hint={slot.active ? slot.hint : `${slot.hint}`}
                   disabled={!slot.active || disabled || dead}
                   highlight={
-                    (slot.active && picking?.key === slot.key) ||
-                    (slot.key === "teleport" && !!teleportActive)
+                    slot.active && picking?.key === slot.key
                   }
                   onClick={() => handleSlotClick(slot)}
                 />

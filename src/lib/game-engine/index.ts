@@ -5,3 +5,7 @@ export * as itemService from './item-service';
 export * as healingService from './healing-service';
 export * as toxicService from './toxic-service';
 export * as treasureService from './treasure-service';
+export * as actionPoints from './action-points';
+export * as questService from './quest-service';
+export * as regionActionService from './region-action-service';
+export * as oldLadyService from './old-lady-service';

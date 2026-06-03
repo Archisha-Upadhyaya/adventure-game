@@ -21,7 +21,13 @@ create table players (
   username      text not null,
   role          text,
   hp            integer not null default 100,
-  stamina       integer not null default 100,
+  ap            integer not null default 0,
+  max_ap_bonus  integer not null default 0,
+  base_damage_bonus integer not null default 0,
+  max_hp_bonus  integer not null default 0,
+  boss_roll_bonus integer not null default 0,
+  inventory_slots_bonus integer not null default 0,
+  quest_states  jsonb not null default '[]'::jsonb,
   inventory     jsonb not null default '[]'::jsonb,
   connected     boolean not null default true,
   socket_id     text,
@@ -33,7 +39,8 @@ create table players (
 
 -- One row per room. The boss/treasure location is stored as a single integer
 -- region number each. Boss HP / defeated / treasure-found state is tracked in
--- server memory, not here. Boss name + lore live inside healing_regions._meta.
+-- server memory, not here. Boss name, lore, quests, and Old Lady metadata live
+-- inside healing_regions._meta.
 create table world_entities (
   id              uuid primary key default gen_random_uuid(),
   room_id         uuid not null references rooms(id) on delete cascade,

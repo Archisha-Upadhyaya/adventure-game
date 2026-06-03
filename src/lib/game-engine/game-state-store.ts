@@ -16,6 +16,8 @@ interface RoomGameState {
   pendingItemEffects: Map<string, Set<string>>;
   // Whose turn it is right now (turn-based play, both modes). null until game start.
   currentTurnPlayerId: string | null;
+  round: number;
+  oldLadyHintRounds: Map<string, number>;
 }
 
 const roomStates = new Map<string, RoomGameState>();
@@ -30,6 +32,8 @@ export function initRoomState(roomId: string, bossHp: number): void {
     teleportCounts: new Map(),
     pendingItemEffects: new Map(),
     currentTurnPlayerId: null,
+    round: 1,
+    oldLadyHintRounds: new Map(),
   });
 }
 
@@ -40,6 +44,25 @@ export function getCurrentTurn(roomId: string): string | null {
 export function setCurrentTurn(roomId: string, playerId: string | null): void {
   const state = roomStates.get(roomId);
   if (state) state.currentTurnPlayerId = playerId;
+}
+
+export function getRound(roomId: string): number {
+  return roomStates.get(roomId)?.round ?? 1;
+}
+
+export function incrementRound(roomId: string): number {
+  const state = roomStates.get(roomId);
+  if (!state) return 1;
+  state.round += 1;
+  return state.round;
+}
+
+export function getOldLadyHintRound(roomId: string, playerId: string): number {
+  return roomStates.get(roomId)?.oldLadyHintRounds.get(playerId) ?? -Infinity;
+}
+
+export function setOldLadyHintRound(roomId: string, playerId: string, round: number): void {
+  roomStates.get(roomId)?.oldLadyHintRounds.set(playerId, round);
 }
 
 /** Arm a one-shot item effect (e.g. "free_move") for a player. */
@@ -82,12 +105,11 @@ export function getTeleportCount(roomId: string, playerId: string): number {
 
 export interface MoveSnapshot {
   hp: number;
-  stamina: number;
+  ap: number;
   region_id: string;
   inventory: string[];
   hidden_items: any[];
-  // Whether this move was a Mage teleport — so Rewind only refunds the teleport
-  // counter when the undone move actually consumed a teleport step.
+  quest_states?: any[];
   wasTeleport: boolean;
 }
 

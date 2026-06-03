@@ -1,14 +1,15 @@
 import type { MovementResult } from '@/types/game';
 import { MAX_HP } from '@/types/game';
-import { getMovementCost, getForestHealingBonus, MAGE_TELEPORT_STAMINA_STEP } from '@/data/game-rules';
+import { getForestHealingBonus } from '@/data/game-rules';
 import { getPlayer, getWorldEntity, addRoomEvent, updatePlayer, getRoomPlayers } from './room-service';
 import { resolveToxicRegion } from './toxic-service';
 import { resolveHealing } from './healing-service';
 import { checkHiddenItems } from './item-service';
 import { checkBossProximity } from './combat-service';
 import { checkTreasure } from './treasure-service';
-import { getPlayerPosition, setPlayerPosition, saveMoveSnapshot, getTeleportCount, incrementTeleportCount, consumeItemEffect } from './game-state-store';
+import { getPlayerPosition, setPlayerPosition, saveMoveSnapshot, consumeItemEffect } from './game-state-store';
 import { getNeighbors } from './movement';
+import { spendAp } from './action-points';
 import regionsData from '@/data/regions.json';
 
 function getRegionDisplayName(regionId: string): string {
@@ -42,8 +43,7 @@ async function applyHunterForestHealing(player: { id: string; role: string | nul
 
 export async function resolveMovement(
   playerId: string,
-  targetRegionId: string,
-  opts: { teleport?: boolean } = {}
+  targetRegionId: string
 ): Promise<MovementResult> {
   const player = await getPlayer(playerId);
   if (!player) throw new Error('Player not found');
@@ -54,60 +54,40 @@ export async function resolveMovement(
   if (!currentRegionId) throw new Error('Player has no current position');
   if (currentRegionId === targetRegionId) throw new Error('Already in this region');
 
-  // Single-step movement: players can only move to adjacent regions (1 step at a time).
-  // Mage teleport allows moving any distance for a flat stamina toll.
-  const isMageTeleport = player.role === 'MAGE' && !!opts.teleport;
-  
-  if (!isMageTeleport) {
-    // Normal movement: can only move to adjacent regions
-    const neighbors = getNeighbors(currentRegionId);
-    if (!neighbors.includes(targetRegionId)) {
-      throw new Error('Can only move to adjacent regions');
-    }
+  const neighbors = getNeighbors(currentRegionId);
+  if (!neighbors.includes(targetRegionId)) {
+    throw new Error('Can only move to adjacent regions');
   }
 
-  // Mage "Teleport": the move costs a flat stamina toll that grows by 5 with every
-  // teleport used — 5, 10, 15, … The counter only advances on teleport moves.
-  const teleportNumber = isMageTeleport ? getTeleportCount(player.room_id, playerId) + 1 : 0;
-  let staminaCost = isMageTeleport
-    ? teleportNumber * MAGE_TELEPORT_STAMINA_STEP
-    : getMovementCost(player.role);
-
-  // Shadowfang: a single armed "free move" waives this move's stamina cost.
+  let apCost = 1;
   const freeMove = consumeItemEffect(player.room_id, playerId, 'free_move');
-  if (freeMove) staminaCost = 0;
-
-  if (player.stamina < staminaCost) {
-    throw new Error(`Not enough stamina (need ${staminaCost})`);
-  }
+  if (freeMove) apCost = 0;
+  const apSpend = apCost > 0 ? await spendAp(playerId, apCost) : { ap: player.ap, maxAp: player.ap };
 
   // Snapshot the pre-move state so the Mage's Rewind can undo this move.
   const worldEntity = await getWorldEntity(player.room_id);
   saveMoveSnapshot(player.room_id, playerId, {
     hp: player.hp,
-    stamina: player.stamina,
+    ap: player.ap,
     region_id: currentRegionId,
     inventory: [...player.inventory],
     hidden_items: worldEntity ? JSON.parse(JSON.stringify(worldEntity.hidden_items)) : [],
-    wasTeleport: isMageTeleport,
+    quest_states: JSON.parse(JSON.stringify(player.quest_states ?? [])),
+    wasTeleport: false,
   });
 
-  const staminaAfter = player.stamina - staminaCost;
   const hpAfter = player.hp;
 
   // Update position + persist.
   setPlayerPosition(player.room_id, playerId, targetRegionId);
-  await updatePlayer(playerId, { stamina: staminaAfter, region_id: targetRegionId });
-  if (isMageTeleport) incrementTeleportCount(player.room_id, playerId);
+  await updatePlayer(playerId, { region_id: targetRegionId });
 
   await addRoomEvent(
     player.room_id,
     playerId,
     'MOVE',
-    `${player.username} ${isMageTeleport ? 'teleported' : 'moved'} to ${getRegionDisplayName(targetRegionId)}`,
-    isMageTeleport
-      ? `Teleport #${teleportNumber} · spent ${staminaCost} stamina`
-      : `Spent ${staminaCost} stamina`
+    `${player.username} moved to ${getRegionDisplayName(targetRegionId)}`,
+    `Spent ${apCost} AP`
   );
 
   // Destination effects only.
@@ -149,8 +129,8 @@ export async function resolveMovement(
     player_id: playerId,
     from_region: currentRegionId,
     to_region: targetRegionId,
-    stamina_cost: staminaCost,
-    stamina_after: staminaAfter,
+    ap_cost: apCost,
+    ap_after: apSpend.ap,
     hp_after: finalHp,
     teleport_hp_cost: 0,
     toxic_effect: toxicEffect,

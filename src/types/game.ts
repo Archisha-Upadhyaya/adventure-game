@@ -24,7 +24,86 @@ export type RoomMode = "online" | "local";
 export type GameResult = "WIN" | "LOSE" | null;
 
 export const MAX_HP = 100;
-export const MAX_STAMINA = 100;
+
+export type QuestStatus = "offered" | "accepted" | "rejected" | "completed";
+export type QuestType = "rescue" | "recovery" | "hunt" | "investigation";
+export type QuestRewardType =
+  | "max_ap"
+  | "base_damage"
+  | "max_hp"
+  | "boss_roll"
+  | "inventory_slot"
+  | "reveal_boss_direction"
+  | "reveal_treasure_direction"
+  | "reveal_dangerous_region"
+  | "random_item";
+export type RegionActionId =
+  | "search"
+  | "investigate"
+  | "observe"
+  | "talk"
+  | "pray"
+  | "trade"
+  | "rest"
+  | "hunt"
+  | "scout"
+  | "blessing"
+  | "endure"
+  | "search_ruins"
+  | "follow_tracks"
+  | "explore"
+  | "gather_herbs"
+  | "mine"
+  | "search_lava_cave"
+  | "forge"
+  | "search_shore"
+  | "fish";
+
+export interface QuestReward {
+  type: QuestRewardType;
+  amount?: number;
+  label: string;
+}
+
+export interface QuestTemplate {
+  id: string;
+  type: QuestType;
+  title: string;
+  giverText: string;
+  hiddenObjective: string;
+  clueText: string;
+  finalText: string;
+}
+
+export interface QuestInstance {
+  id: string;
+  template_id: string;
+  type: QuestType;
+  title: string;
+  giver_region_id: string;
+  clue_region_id: string;
+  final_region_id: string;
+  reward: QuestReward;
+}
+
+export interface PlayerQuestState {
+  quest_id: string;
+  status: QuestStatus;
+  stage: 0 | 1 | 2 | 3;
+  clue_received: boolean;
+  reward_claimed: boolean;
+}
+
+export interface PlayerRewards {
+  max_ap_bonus: number;
+  base_damage_bonus: number;
+  max_hp_bonus: number;
+  boss_roll_bonus: number;
+  inventory_slots_bonus: number;
+  revealed_boss_direction: boolean;
+  revealed_treasure_direction: boolean;
+  revealed_dangerous_regions: string[];
+}
 
 export interface Point {
   x: number;
@@ -37,7 +116,13 @@ export interface Player {
   username: string;
   role: RoleId | null;
   hp: number;
-  stamina: number;
+  ap: number;
+  max_ap_bonus: number;
+  base_damage_bonus: number;
+  max_hp_bonus: number;
+  boss_roll_bonus: number;
+  inventory_slots_bonus: number;
+  quest_states: PlayerQuestState[];
   inventory: ItemId[];
   connected: boolean;
   socket_id: string | null;
@@ -97,6 +182,9 @@ export interface WorldEntity {
   hidden_items: HiddenItem[];
   toxic_regions: ToxicRegion[];
   healing_regions: HealingRegion[];
+  quests: QuestInstance[];
+  old_lady_region: string | null;
+  old_lady_last_moved_round: number;
 }
 
 export interface RoomEvent {
@@ -158,9 +246,9 @@ export interface MovementResult {
   player_id: string;
   from_region: string;
   to_region: string;
-  /** Stamina spent on the move (5 default, 3 Rogue, 0 for Mage teleport which costs HP). */
-  stamina_cost: number;
-  stamina_after: number;
+  /** AP spent on the move. */
+  ap_cost: number;
+  ap_after: number;
   /** HP after the move (only changed by toxic regions or Mage teleport cost). */
   hp_after: number;
   /** Mage teleport HP cost, if this move was a teleport. */
@@ -192,7 +280,11 @@ export interface ServerToClientEvents {
   "game:item-found": (data: { player_id: string; item_id: ItemId }) => void;
   "game:item-lost": (data: { player_id: string; item_id: ItemId }) => void;
   "game:hp-updated": (data: { player_id: string; hp: number }) => void;
-  "game:stamina-updated": (data: { player_id: string; stamina: number }) => void;
+  "game:ap-updated": (data: { player_id: string; ap: number; max_ap: number }) => void;
+  "game:quest-offered": (data: { player_id: string; quest: QuestInstance; reward: QuestReward }) => void;
+  "game:quest-updated": (data: { player_id: string; state: PlayerQuestState; message: string }) => void;
+  "game:region-action": (data: { player_id: string; action: RegionActionId; message: string }) => void;
+  "game:old-lady": (data: { player_id: string; message: string }) => void;
   "game:need-roll": () => void;
   "game:start-roll-result": (data: {
     player_id: string;
@@ -234,6 +326,11 @@ export interface ClientToServerEvents {
   "select-role": (data: { role: RoleId }) => void;
   "player-move": (data: { target_region_id: string }) => void;
   "boss-attack": () => void;
+  "game:end-turn": () => void;
+  "quest:accept": (data: { quest_id: string }) => void;
+  "quest:reject": (data: { quest_id: string }) => void;
+  "region:action": (data: { action: RegionActionId }) => void;
+  "old-lady:speak": () => void;
   "use-ability": (data: { ability: string; target_player_id?: string; choice?: string }) => void;
   "use-item": (data: { item_id: string; choice?: string }) => void;
 }

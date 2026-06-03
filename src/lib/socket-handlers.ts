@@ -30,10 +30,14 @@ import {
   markAbilityUsed,
   getAbilityUseCount,
   incrementAbilityUseCount,
-  decrementTeleportCount,
   getCurrentTurn,
   setCurrentTurn,
+  incrementRound,
 } from "./game-engine/game-state-store";
+import { drainAp, getMaxAp, refreshTurnAp, spendAp } from "./game-engine/action-points";
+import { acceptQuest, getQuestOfferForRegion, rejectQuest } from "./game-engine/quest-service";
+import { resolveRegionAction } from "./game-engine/region-action-service";
+import { maybeMoveOldLady, speakToOldLady } from "./game-engine/old-lady-service";
 import { BASE_BOSS_HP } from "@/data/game-rules";
 import { generateNarrative, introFallback } from "./ai/narrator";
 import regionsData from "@/data/regions.json";
@@ -131,7 +135,10 @@ function setTurn(
 ): void {
   setCurrentTurn(info.roomId, playerId);
   if (mode === "local") info.playerId = playerId;
-  io.to(info.roomId).emit("game:turn", { player_id: playerId });
+  void refreshTurnAp(playerId).then(({ ap, maxAp }) => {
+    io.to(info.roomId).emit("game:ap-updated", { player_id: playerId, ap, max_ap: maxAp });
+    io.to(info.roomId).emit("game:turn", { player_id: playerId });
+  });
 }
 
 /**
@@ -147,6 +154,10 @@ function advanceTurn(
   if (order.length === 0) return;
   const curId = getCurrentTurn(info.roomId) ?? info.playerId;
   const curIdx = order.findIndex((p) => p.id === curId);
+  if (curIdx === order.length - 1 || curIdx === -1) {
+    incrementRound(info.roomId);
+    void maybeMoveOldLady(info.roomId);
+  }
   for (let step = 1; step <= order.length; step++) {
     const cand = order[(curIdx + step + order.length) % order.length];
     if (cand.hp > 0) {
@@ -154,6 +165,21 @@ function advanceTurn(
       return;
     }
   }
+}
+
+async function advanceIfOutOfAp(
+  io: Server,
+  info: { playerId: string; roomId: string },
+  state: { room: { mode?: string }; players: Player[] }
+): Promise<void> {
+  const player = await getPlayer(info.playerId);
+  if (!player) return;
+  io.to(info.roomId).emit("game:ap-updated", {
+    player_id: info.playerId,
+    ap: player.ap ?? 0,
+    max_ap: getMaxAp(player),
+  });
+  if ((player.ap ?? 0) <= 0) advanceTurn(io, info, state);
 }
 
 /**
@@ -350,13 +376,13 @@ export function setupSocketHandlers(io: Server) {
     });
 
     // === Player Move ===
-    socket.on("player-move", async (data: { target_region_id: string; teleport?: boolean }) => {
+    socket.on("player-move", async (data: { target_region_id: string }) => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
       if (notYourTurn(socket, info)) return;
 
       try {
-        const result = await resolveMovement(info.playerId, data.target_region_id, { teleport: !!data.teleport });
+        const result = await resolveMovement(info.playerId, data.target_region_id);
         const player = await getPlayer(info.playerId);
         const worldEntity = await getWorldEntity(info.roomId);
         const events = (await getRoomState(info.roomId)).events;
@@ -368,9 +394,10 @@ export function setupSocketHandlers(io: Server) {
           hp: result.hp_after,
         });
 
-        io.to(info.roomId).emit("game:stamina-updated", {
+        io.to(info.roomId).emit("game:ap-updated", {
           player_id: info.playerId,
-          stamina: result.stamina_after,
+          ap: result.ap_after,
+          max_ap: player ? getMaxAp(player) : result.ap_after,
         });
 
         if (result.item_found) {
@@ -405,6 +432,19 @@ export function setupSocketHandlers(io: Server) {
           });
         }
 
+        const offer = await getQuestOfferForRegion(info.playerId, data.target_region_id);
+        if (offer) {
+          socket.emit("game:quest-offered", { player_id: info.playerId, quest: offer, reward: offer.reward });
+        }
+
+        const oldLadyRegion = worldEntity?.old_lady_region;
+        if (oldLadyRegion && oldLadyRegion === data.target_region_id) {
+          socket.emit("game:old-lady", {
+            player_id: info.playerId,
+            message: "The Traveling Old Lady is here. Speak or ignore.",
+          });
+        }
+
         // Generate narrative for the move
         if (player) {
           const dmg = (result.toxic_effect?.damage || 0) + (result.teleport_hp_cost || 0);
@@ -431,7 +471,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        if (!winner) advanceTurn(io, info, freshState);
+        if (!winner) await advanceIfOutOfAp(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -454,6 +494,14 @@ export function setupSocketHandlers(io: Server) {
         const result = await resolveBossCombat(info.playerId);
 
         io.to(info.roomId).emit("game:combat-result", result);
+        const afterAttack = await getPlayer(info.playerId);
+        if (afterAttack) {
+          io.to(info.roomId).emit("game:ap-updated", {
+            player_id: info.playerId,
+            ap: afterAttack.ap ?? 0,
+            max_ap: getMaxAp(afterAttack),
+          });
+        }
 
         // Only the hero's HP lives on the player record; emit it when the boss strikes back.
         if (result.damage_target === "hero") {
@@ -499,13 +547,13 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        if (!winner) advanceTurn(io, info, freshState);
+        if (!winner) await advanceIfOutOfAp(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
     });
 
-    // === Rest (stay in place to recover stamina) ===
+    // === Rest (stay in place; costs 1 AP and can heal in safe regions) ===
     socket.on("game:stay", async () => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
@@ -519,9 +567,6 @@ export function setupSocketHandlers(io: Server) {
         if (!worldEntity) return;
 
         const { getRegionById } = await import("./game-engine/movement");
-        const { applyStaminaRestore } = await import("./game-engine/healing-service");
-        const { REST_STAMINA_RESTORE } = await import("@/data/game-rules");
-        const { MAX_STAMINA } = await import("@/types/game");
         const playerRegionId = getPlayerPosition(info.roomId, info.playerId);
         if (!playerRegionId) return;
         const region = getRegionById(playerRegionId);
@@ -533,25 +578,22 @@ export function setupSocketHandlers(io: Server) {
           return socket.emit("game:error", { message: "Cannot rest in a toxic region" });
         }
 
-        if (player.stamina >= MAX_STAMINA) {
-          return socket.emit("game:error", { message: "Stamina already full" });
+        const spent = await spendAp(info.playerId, 1);
+        io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: spent.ap, max_ap: spent.maxAp });
+
+        const maxHp = 100 + (player.max_hp_bonus ?? 0);
+        const healedHp = Math.min(maxHp, player.hp + Math.max(5, region.healing || 8));
+        const actual = healedHp - player.hp;
+        if (actual > 0) {
+          await updatePlayer(info.playerId, { hp: healedHp });
+          io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: healedHp });
         }
-
-        const newStamina = applyStaminaRestore(player, REST_STAMINA_RESTORE);
-        const actual = newStamina - player.stamina;
-        const { updatePlayer } = await import("./game-engine/room-service");
-        await updatePlayer(info.playerId, { stamina: newStamina });
-
-        io.to(info.roomId).emit("game:stamina-updated", {
-          player_id: info.playerId,
-          stamina: newStamina,
-        });
 
         await addRoomEvent(
           info.roomId,
           info.playerId,
           "REST",
-          `${player.username} rested and recovered +${actual} stamina`,
+          `${player.username} rested and recovered +${actual} HP`,
           null
         );
 
@@ -567,7 +609,7 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
-        advanceTurn(io, info, freshState);
+        await advanceIfOutOfAp(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -584,9 +626,26 @@ export function setupSocketHandlers(io: Server) {
 
       try {
         const ability = data.ability;
+        const chargeableAbilities = new Set([
+          "revive",
+          "transfer-hp",
+          "rewind",
+          "scout-reveal",
+          "survey-region",
+          "divine-hint",
+          "divine-guess",
+        ]);
+        let apCharged = false;
+        const chargeAbilityAp = async () => {
+          if (apCharged || !chargeableAbilities.has(ability)) return;
+          const spent = await spendAp(info.playerId, 1);
+          apCharged = true;
+          io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: spent.ap, max_ap: spent.maxAp });
+        };
         switch (player.role) {
           case Role.HEALER: {
             if (ability === "revive" && data.target_player_id) {
+              await chargeAbilityAp();
               const result = await healerRevive(info.playerId, data.target_player_id);
               if (!result.success) {
                 socket.emit("game:error", { message: result.message });
@@ -603,6 +662,7 @@ export function setupSocketHandlers(io: Server) {
                 socket.emit("game:error", { message: "Invalid HP amount" });
                 break;
               }
+              await chargeAbilityAp();
               const result = await healerTransferHP(info.playerId, data.target_player_id, amount);
               if (!result.success) {
                 socket.emit("game:error", { message: result.message });
@@ -624,6 +684,7 @@ export function setupSocketHandlers(io: Server) {
           case Role.MAGE: {
             // Rewind: undo the player's last move, restoring the pre-move state.
             if (ability === "rewind") {
+              await chargeAbilityAp();
               const snap = popMoveSnapshot(info.roomId, info.playerId);
               if (!snap) {
                 socket.emit("game:error", { message: "Nothing to rewind" });
@@ -632,17 +693,17 @@ export function setupSocketHandlers(io: Server) {
               setPlayerPosition(info.roomId, info.playerId, snap.region_id);
               // Undoing a teleport move refunds its step, so the next teleport is
               // priced as if this one never happened. Normal moves don't touch it.
-              if (snap.wasTeleport) decrementTeleportCount(info.roomId, info.playerId);
               await updatePlayer(info.playerId, {
                 hp: snap.hp,
-                stamina: snap.stamina,
+                ap: snap.ap,
                 region_id: snap.region_id,
                 inventory: snap.inventory as any,
+                quest_states: snap.quest_states as any,
               });
               await updateWorldEntity(info.roomId, { hidden_items: snap.hidden_items as any });
 
               io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: snap.hp });
-              io.to(info.roomId).emit("game:stamina-updated", { player_id: info.playerId, stamina: snap.stamina });
+              io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: snap.ap, max_ap: getMaxAp(player) });
               socket.emit("ability-used", {
                 player_id: info.playerId,
                 ability: "rewind",
@@ -681,6 +742,7 @@ export function setupSocketHandlers(io: Server) {
                 socket.emit("game:error", { message: "That item has already been found" });
                 break;
               }
+              await chargeAbilityAp();
               markAbilityUsed(info.roomId, info.playerId, "scout");
               socket.emit("ability-used", {
                 player_id: info.playerId,
@@ -700,7 +762,8 @@ export function setupSocketHandlers(io: Server) {
               break;
             }
             if (ability === "survey-region" && data.choice) {
-              // Spend the turn to learn a region's effect — no movement, no stamina change.
+              await chargeAbilityAp();
+              // Spend AP to learn a region's effect — no movement.
               socket.emit("ability-used", {
                 player_id: info.playerId,
                 ability: "survey-region",
@@ -711,6 +774,7 @@ export function setupSocketHandlers(io: Server) {
                 },
               });
             } else if (ability === "divine-hint" && (data.choice === "boss" || data.choice === "treasure")) {
+              await chargeAbilityAp();
               const targetRegion = data.choice === "boss" ? worldEntity.boss_region : worldEntity.treasure_region;
               socket.emit("ability-used", {
                 player_id: info.playerId,
@@ -726,6 +790,7 @@ export function setupSocketHandlers(io: Server) {
                 socket.emit("game:error", { message: "No divinations left" });
                 break;
               }
+              await chargeAbilityAp();
               incrementAbilityUseCount(info.roomId, info.playerId, "divine");
               const [kind, guess] = data.choice.split(":");
               const actual = kind === "boss" ? worldEntity.boss_region : worldEntity.treasure_region;
@@ -751,6 +816,9 @@ export function setupSocketHandlers(io: Server) {
             // WARRIOR and HUNTER have only passive abilities.
             socket.emit("game:error", { message: "No active ability for this role" });
         }
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+        if (apCharged) await advanceIfOutOfAp(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }
@@ -793,6 +861,80 @@ export function setupSocketHandlers(io: Server) {
 
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    socket.on("quest:accept", async (data: { quest_id: string }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      try {
+        const state = await acceptQuest(info.playerId, data.quest_id);
+        socket.emit("game:quest-updated", { player_id: info.playerId, state, message: "Quest accepted. Objectives are now visible." });
+        io.to(info.roomId).emit("game:state", await getRoomState(info.roomId));
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    socket.on("quest:reject", async (data: { quest_id: string }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      try {
+        const state = await rejectQuest(info.playerId, data.quest_id);
+        socket.emit("game:quest-updated", { player_id: info.playerId, state, message: "Quest rejected." });
+        io.to(info.roomId).emit("game:state", await getRoomState(info.roomId));
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    socket.on("region:action", async (data: { action: any }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
+      try {
+        const result = await resolveRegionAction(info.playerId, data.action);
+        const player = await getPlayer(info.playerId);
+        if (player) io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: player.ap ?? 0, max_ap: getMaxAp(player) });
+        io.to(info.roomId).emit("game:region-action", { player_id: info.playerId, action: result.action, message: result.message });
+        if (result.item_found) io.to(info.roomId).emit("game:item-found", { player_id: info.playerId, item_id: result.item_found as any });
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+        await advanceIfOutOfAp(io, info, freshState);
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    socket.on("old-lady:speak", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
+      try {
+        const message = await speakToOldLady(info.playerId);
+        const player = await getPlayer(info.playerId);
+        if (player) io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: player.ap ?? 0, max_ap: getMaxAp(player) });
+        socket.emit("game:old-lady", { player_id: info.playerId, message });
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+        await advanceIfOutOfAp(io, info, freshState);
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    socket.on("game:end-turn", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+      if (notYourTurn(socket, info)) return;
+      try {
+        const drained = await drainAp(info.playerId);
+        io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: drained.ap, max_ap: drained.maxAp });
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+        advanceTurn(io, info, freshState);
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
       }

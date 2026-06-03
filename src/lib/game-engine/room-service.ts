@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import type { Room, RoomMode, Player, WorldEntity, GameStateSnapshot, RoleId, HiddenItem, ToxicRegion, HealingRegion } from "@/types/game";
-import { STARTING_HP, STARTING_STAMINA, BASE_BOSS_HP } from "@/data/game-rules";
+import { STARTING_HP, BASE_BOSS_HP } from "@/data/game-rules";
 import { generateWorld } from "./world-generator";
 import crypto from "crypto";
 
@@ -32,10 +32,20 @@ const dirtyEvents = new Set<string>();                // roomIds with event chan
 const flushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function cachePlayer(p: Player): Player {
-  playerCache.set(p.id, p);
+  const normalized = {
+    ...p,
+    ap: p.ap ?? 0,
+    max_ap_bonus: p.max_ap_bonus ?? 0,
+    base_damage_bonus: p.base_damage_bonus ?? 0,
+    max_hp_bonus: p.max_hp_bonus ?? 0,
+    boss_roll_bonus: p.boss_roll_bonus ?? 0,
+    inventory_slots_bonus: p.inventory_slots_bonus ?? 0,
+    quest_states: Array.isArray(p.quest_states) ? p.quest_states : [],
+  };
+  playerCache.set(p.id, normalized);
   if (!roomPlayerIds.has(p.room_id)) roomPlayerIds.set(p.room_id, new Set());
   roomPlayerIds.get(p.room_id)!.add(p.id);
-  return p;
+  return normalized;
 }
 
 function scheduleFlush(roomId: string): void {
@@ -62,7 +72,13 @@ export async function flushRoom(roomId: string): Promise<void> {
         .from("players")
         .update({
           hp: p.hp,
-          stamina: p.stamina,
+          ap: p.ap,
+          max_ap_bonus: p.max_ap_bonus,
+          base_damage_bonus: p.base_damage_bonus,
+          max_hp_bonus: p.max_hp_bonus,
+          boss_roll_bonus: p.boss_roll_bonus,
+          inventory_slots_bonus: p.inventory_slots_bonus,
+          quest_states: p.quest_states,
           inventory: p.inventory,
           region_id: p.region_id,
           role: p.role,
@@ -141,6 +157,9 @@ async function createRoomAndWorld(mode: RoomMode): Promise<Room> {
         world_lore: world.world_lore,
         boss_region: world.boss_region,
         treasure_region: world.treasure_region,
+        quests: world.quests,
+        old_lady_region: world.old_lady_region,
+        old_lady_last_moved_round: 1,
       },
     },
   };
@@ -163,7 +182,13 @@ export async function createRoom(hostUsername: string, hostRole?: RoleId, mode: 
       username: hostUsername,
       role: hostRole || null,
       hp: STARTING_HP,
-      stamina: STARTING_STAMINA,
+      ap: 0,
+      max_ap_bonus: 0,
+      base_damage_bonus: 0,
+      max_hp_bonus: 0,
+      boss_roll_bonus: 0,
+      inventory_slots_bonus: 0,
+      quest_states: [],
       inventory: [],
       connected: true,
       socket_id: null,
@@ -202,7 +227,13 @@ export async function createLocalRoom(
     username: p.username,
     role: p.role || null,
     hp: STARTING_HP,
-    stamina: STARTING_STAMINA,
+    ap: 0,
+    max_ap_bonus: 0,
+    base_damage_bonus: 0,
+    max_hp_bonus: 0,
+    boss_roll_bonus: 0,
+    inventory_slots_bonus: 0,
+    quest_states: [],
     inventory: [],
     connected: true,
     socket_id: null,
@@ -246,7 +277,13 @@ export async function joinRoom(roomCode: string, username: string, role?: RoleId
       username,
       role: role || null,
       hp: STARTING_HP,
-      stamina: STARTING_STAMINA,
+      ap: 0,
+      max_ap_bonus: 0,
+      base_damage_bonus: 0,
+      max_hp_bonus: 0,
+      boss_roll_bonus: 0,
+      inventory_slots_bonus: 0,
+      quest_states: [],
       inventory: [],
       connected: true,
       socket_id: null,
@@ -282,7 +319,7 @@ export async function rejoinRoom(rejoinToken: string): Promise<{ room: Room; pla
   if (!room || room.status === "finished") return null;
 
   // Resume the roster in memory. CRITICAL: on a warm process the in-memory cache is
-  // the source of truth — it holds the latest hp/stamina/inventory/region. A reload
+  // the source of truth — it holds the latest hp/ap/inventory/region. A reload
   // disconnects then immediately reconnects, and the disconnect's DB flush may not
   // have landed yet, so the DB row can be stale. Therefore prefer the LIVE cached
   // player when present; only fall back to the DB row on a cold process.
@@ -356,6 +393,9 @@ export async function getWorldEntities(roomId: string): Promise<WorldEntity | nu
   const meta = (parsed.healing_regions as any)?._meta || {};
   parsed.boss_region = String(meta.boss_region ?? parsed.boss);
   parsed.treasure_region = String(meta.treasure_region ?? parsed.treasure);
+  parsed.quests = Array.isArray(meta.quests) ? meta.quests : [];
+  parsed.old_lady_region = meta.old_lady_region ?? null;
+  parsed.old_lady_last_moved_round = meta.old_lady_last_moved_round ?? 1;
 
   worldCache.set(roomId, parsed as WorldEntity);
   return parsed as WorldEntity;
@@ -373,7 +413,13 @@ export async function updatePlayer(playerId: string, updates: Partial<Player>): 
   if (updates.username !== undefined) safeUpdates.username = updates.username;
   if (updates.role !== undefined) safeUpdates.role = updates.role;
   if (updates.hp !== undefined) safeUpdates.hp = updates.hp;
-  if (updates.stamina !== undefined) safeUpdates.stamina = updates.stamina;
+  if (updates.ap !== undefined) safeUpdates.ap = updates.ap;
+  if (updates.max_ap_bonus !== undefined) safeUpdates.max_ap_bonus = updates.max_ap_bonus;
+  if (updates.base_damage_bonus !== undefined) safeUpdates.base_damage_bonus = updates.base_damage_bonus;
+  if (updates.max_hp_bonus !== undefined) safeUpdates.max_hp_bonus = updates.max_hp_bonus;
+  if (updates.boss_roll_bonus !== undefined) safeUpdates.boss_roll_bonus = updates.boss_roll_bonus;
+  if (updates.inventory_slots_bonus !== undefined) safeUpdates.inventory_slots_bonus = updates.inventory_slots_bonus;
+  if (updates.quest_states !== undefined) safeUpdates.quest_states = updates.quest_states;
   if (updates.inventory !== undefined) safeUpdates.inventory = updates.inventory;
   if (updates.connected !== undefined) safeUpdates.connected = updates.connected;
   if (updates.region_id !== undefined) safeUpdates.region_id = updates.region_id;
@@ -397,6 +443,17 @@ export async function updateWorldEntity(roomId: string, updates: Partial<WorldEn
   if (updates.hidden_items !== undefined) world.hidden_items = updates.hidden_items;
   if (updates.toxic_regions !== undefined) world.toxic_regions = updates.toxic_regions;
   if (updates.healing_regions !== undefined) world.healing_regions = updates.healing_regions;
+  if (updates.quests !== undefined) world.quests = updates.quests;
+  if (updates.old_lady_region !== undefined) {
+    const healing = world.healing_regions as any;
+    healing._meta = { ...(healing._meta ?? {}), old_lady_region: updates.old_lady_region };
+    world.old_lady_region = updates.old_lady_region;
+  }
+  if (updates.old_lady_last_moved_round !== undefined) {
+    const healing = world.healing_regions as any;
+    healing._meta = { ...(healing._meta ?? {}), old_lady_last_moved_round: updates.old_lady_last_moved_round };
+    world.old_lady_last_moved_round = updates.old_lady_last_moved_round;
+  }
   worldCache.set(roomId, world);
   dirtyWorlds.add(roomId);
   scheduleFlush(roomId);

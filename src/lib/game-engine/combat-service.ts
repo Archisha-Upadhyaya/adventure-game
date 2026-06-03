@@ -3,6 +3,7 @@ import { DICE_SIDES, getBossRollBonus, getItemBonusDamage, getRoleBaseDamage, ha
 import { getPlayer, getWorldEntity, addRoomEvent, updatePlayer } from './room-service';
 import { getPlayerPosition, getBossHp, setBossHp, isBossDefeated } from './game-state-store';
 import { getNeighbors } from './movement';
+import { spendAp } from './action-points';
 import regionsData from '@/data/regions.json';
 
 function rollDice(): number {
@@ -93,13 +94,14 @@ export async function resolveBossCombat(
   if (!atBoss && !hunterInRange) {
     throw new Error('Player is not at boss location');
   }
+  await spendAp(playerId, 1);
 
   const heroModifiers: string[] = [];
 
   // The die itself is always 1-6. The Warrior's +1 is a modifier applied to the
   // *total* used for the clash — it never makes the die face show a 7.
   let heroDie = rollDice();
-  const warriorBonus = getBossRollBonus(player.role);
+  const warriorBonus = getBossRollBonus(player.role) + (player.boss_roll_bonus ?? 0);
   if (warriorBonus > 0) heroModifiers.push(`Warrior +${warriorBonus}`);
 
   const bossRoll = rollDice();
@@ -117,7 +119,7 @@ export async function resolveBossCombat(
   const heroRoll = heroDie;
   const heroTotal = heroDie + warriorBonus;
   const difference = Math.abs(heroTotal - bossRoll);
-  const baseDamage = getRoleBaseDamage(player.role);
+  const baseDamage = getRoleBaseDamage(player.role) + (player.base_damage_bonus ?? 0);
   const itemBonus = getItemBonusDamage(player.role, player.inventory as any);
 
   let damageTarget: 'boss' | 'hero';

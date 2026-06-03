@@ -1,27 +1,29 @@
 import type { RoleId, ItemId } from "@/types/game";
 
 export const STARTING_HP = 100;
-export const STARTING_STAMINA = 100;
-export const MOVEMENT_COST_DEFAULT = 5;
-export const MOVEMENT_COST_ROGUE = 3;
-export const REST_STAMINA_RESTORE = 5;
 export const BASE_BOSS_HP = 200;
 export const BOSS_BASE_DAMAGE = 15;
 export const MAX_INVENTORY_SIZE = 3;
-
-// Mage "Teleport": each move costs a flat stamina amount regardless of how many
-// regions are crossed, and that cost grows by this step every move (5, 10, 15, ...).
-export const MAGE_TELEPORT_STAMINA_STEP = 5;
 export const HEALER_EXTRA_HEALING = 10;
-export const HEALER_TEMPLE_BONUS_STAMINA = 10;
 export const WARRIOR_BOSS_ROLL_BONUS = 1;
 export const WARRIOR_TOXIC_DAMAGE_REDUCTION = 0.5;
 export const TITAN_BLADE_TOXIC_DEFENSE = 3;
 // Boss combat uses a standard six-sided die for both sides
 export const DICE_SIDES = 6;
 
-export function getMovementCost(role: RoleId): number {
-  return role === "ROGUE" ? MOVEMENT_COST_ROGUE : MOVEMENT_COST_DEFAULT;
+export const ACTION_COST = 1;
+
+export const ROLE_MAX_AP: Record<RoleId, number> = {
+  WARRIOR: 3,
+  MAGE: 3,
+  HEALER: 3,
+  NAVIGATOR: 3,
+  HUNTER: 3,
+  ROGUE: 5,
+};
+
+export function getRoleMaxAp(role: RoleId, bonus = 0): number {
+  return ROLE_MAX_AP[role] + bonus;
 }
 
 /** Base damage per role, used as the Hero Base Damage in boss combat. */
@@ -96,22 +98,22 @@ export const ROLES: Record<RoleId, RoleConfig> = {
     name: "Mage",
     base_damage: 9,
     description:
-      "Arcane caster. Activate Teleport to move any distance for a flat stamina toll that climbs 5/10/15… per teleport used. Can rewind the last move and reroll.",
+      "Arcane caster. Can rewind the last move and reroll.",
     abilities: ["teleport", "rewind", "reroll"],
   },
   HEALER: {
     id: "HEALER",
     name: "Healer",
     base_damage: 5,
-    description: "Support. +10 Temple stamina, one full heal/revive, and HP transfer.",
+    description: "Support. One full heal/revive and HP transfer.",
     abilities: ["extra_temple_healing", "revive", "transfer_hp"],
   },
   ROGUE: {
     id: "ROGUE",
     name: "Rogue",
     base_damage: 7,
-    description: "Agile scout. Movement costs only 3 stamina; reveal one hidden item.",
-    abilities: ["reduced_movement_cost", "peek_hidden_item"],
+    description: "Agile scout. Starts each turn with 5 AP; reveal one hidden item.",
+    abilities: ["extra_ap", "peek_hidden_item"],
   },
   NAVIGATOR: {
     id: "NAVIGATOR",
@@ -164,7 +166,7 @@ export const ITEMS: Record<ItemId, ItemConfig> = {
     name: "Shadowfang",
     description: "A dagger that seems to bend shadows around it.",
     role_bonuses: { ROGUE: "One free movement turn" },
-    universal_effect: "Ignore one movement HP cost",
+    universal_effect: "Ignore one movement AP cost",
   },
   compass_of_light: {
     id: "compass_of_light",

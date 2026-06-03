@@ -30,7 +30,7 @@ export async function useDivineAmulet(playerId: string): Promise<{ healed: numbe
   return { healed: newHp - player.hp };
 }
 
-/** Shadowfang (universal): arm a single free move — the next move costs no stamina. */
+/** Shadowfang (universal): arm a single free move — the next move costs no AP. */
 export async function useShadowfang(playerId: string): Promise<{ armed: true }> {
   const player = await getPlayer(playerId);
   if (!player) throw new Error('Player not found');
@@ -44,7 +44,7 @@ export async function useShadowfang(playerId: string): Promise<{ armed: true }> 
     playerId,
     'ITEM_USED',
     `${player.username} slipped into the shadows`,
-    'Next move costs no stamina'
+    'Next move costs no AP'
   );
   return { armed: true };
 }
@@ -64,13 +64,14 @@ export async function checkHiddenItems(
   if (!player) return null;
 
   // Inventory is capped — a full bag cannot pick up the item (it stays hidden).
-  if (player.inventory.length >= MAX_INVENTORY_SIZE) {
+  const inventoryLimit = MAX_INVENTORY_SIZE + (player.inventory_slots_bonus ?? 0);
+  if (player.inventory.length >= inventoryLimit) {
     await addRoomEvent(
       player.room_id,
       playerId,
       'ITEM_FULL',
       `${player.username} found an item but their pack is full`,
-      `Inventory full (max ${MAX_INVENTORY_SIZE})`
+      `Inventory full (max ${inventoryLimit})`
     );
     return null;
   }
