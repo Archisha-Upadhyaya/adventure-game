@@ -10,7 +10,7 @@ import regionsData from "@/data/regions.json";
 
 const ACTIONS_BY_REGION_TYPE: Record<string, RegionActionId[]> = {
   forest: ["search", "hunt", "scout"],
-  village: ["talk", "rest", "trade"],
+  village: ["talk", "trade"],
   shrine: ["pray", "blessing", "search"],
   frozen: ["search", "investigate", "endure"],
   desert: ["search_ruins", "follow_tracks"],
@@ -62,8 +62,8 @@ export async function resolveRegionAction(
       itemFound = await checkHiddenItems(playerId, regionId, world);
       message = itemFound ? `${player.username} found ${itemFound}.` : `${player.username} found no hidden prize here.`;
     }
-  } else if (action === "hunt" || action === "fish" || action === "gather_herbs" || action === "rest") {
-    const heal = action === "rest" ? Math.max(5, region.healing || 10) : 8;
+  } else if (action === "hunt" || action === "fish" || action === "gather_herbs") {
+    const heal = 8;
     const maxHp = MAX_HP + (player.max_hp_bonus ?? 0);
     const hp = Math.min(maxHp, player.hp + heal);
     await updatePlayer(playerId, { hp });

@@ -25,8 +25,8 @@ const ROLE_ABILITIES: Record<RoleId, AbilitySlot[]> = {
     { key: "iron_skin", label: "Iron Skin", icon: "🛡️", active: false, mode: "self", hint: "Always on · toxic-region damage halved" },
   ],
   MAGE: [
-    { key: "rewind", label: "Rewind", icon: "⏪", active: true, mode: "self", hint: "Undo your last move — return to the state before it" },
-    { key: "reroll", label: "Reroll", icon: "🎲", active: false, mode: "self", hint: "Always on · reroll once when the boss is winning" },
+    { key: "teleport", label: "Teleport", icon: "✨", active: true, mode: "self", hint: "Move to any region (once per 3 rounds · costs 2 AP)" },
+    { key: "rewind", label: "Rewind", icon: "⏪", active: true, mode: "self", hint: "Undo your last move (3 uses per game · costs 1 AP)" },
   ],
   HEALER: [
     { key: "transfer-hp", label: "Mend Ally", icon: "➕", active: true, mode: "target-slider", hint: "Give some of your HP to an ally (drag to choose how much)" },
@@ -47,7 +47,7 @@ const ROLE_ABILITIES: Record<RoleId, AbilitySlot[]> = {
 };
 
 // Items with a real, on-demand effect are clickable. Everything else is a passive
-// bonus (toxic defense, rerolls, forest healing, auto toxic-absorb) — shown in the
+// bonus (toxic defense, forest healing, auto toxic-absorb) — shown in the
 // bar but applied automatically, never tapped.
 const ACTIVE_ITEMS = new Set<ItemId>(["mystic_potion", "divine_amulet", "shadowfang"]);
 
@@ -170,6 +170,8 @@ export function ActionBar({
   scoutItems,
   onScoutReveal,
   onScoutCancel,
+  teleportActive,
+  onTeleportToggle,
 }: {
   player: Player;
   players: Player[];
@@ -179,6 +181,8 @@ export function ActionBar({
   scoutItems: { item_id: string }[] | null;
   onScoutReveal: (itemId: string) => void;
   onScoutCancel: () => void;
+  teleportActive: boolean;
+  onTeleportToggle: (active: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState<AbilitySlot | null>(null);
@@ -216,7 +220,6 @@ export function ActionBar({
 
   const handleSlotClick = (slot: AbilitySlot) => {
     if (disabled || dead || !slot.active) return;
-    // Rogue Scout requests the item list, then shows it in a popover (like the ally list).
     if (slot.key === "scout") {
       const closing = picking?.key === "scout";
       setSliderAlly(null);
@@ -225,11 +228,17 @@ export function ActionBar({
       else onUseAbility("scout");
       return;
     }
+    if (slot.key === "teleport") {
+      const next = !teleportActive;
+      onTeleportToggle(next);
+      setPicking(null);
+      setSliderAlly(null);
+      return;
+    }
     if (slot.mode === "self") {
       onUseAbility(slot.key);
       closePopovers();
     } else {
-      // target / target-slider → open the ally popover for this slot
       setSliderAlly(null);
       setPicking(picking?.key === slot.key ? null : slot);
     }
@@ -250,11 +259,12 @@ export function ActionBar({
                   hint={slot.active ? slot.hint : `${slot.hint}`}
                   disabled={!slot.active || disabled || dead}
                   highlight={
-                    slot.active && picking?.key === slot.key
+                    (slot.active && picking?.key === slot.key) ||
+                    (slot.key === "teleport" && teleportActive)
                   }
                   onClick={() => handleSlotClick(slot)}
                 />
-                {/* Popover: scout item list, ally picker, or HP slider */}
+                {/* Popover: scout item list, teleport region picker, ally picker, or HP slider */}
                 {picking?.key === slot.key && (
                   <div className="absolute bottom-full left-1/2 z-20 mb-2 w-52 -translate-x-1/2 rounded-lg border border-zinc-700 bg-zinc-950 p-2 shadow-xl">
                     {slot.key === "scout" ? (

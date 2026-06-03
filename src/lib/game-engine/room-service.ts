@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import type { Room, RoomMode, Player, WorldEntity, GameStateSnapshot, RoleId, HiddenItem, ToxicRegion, HealingRegion } from "@/types/game";
-import { STARTING_HP, BASE_BOSS_HP } from "@/data/game-rules";
+import { STARTING_HP, BASE_BOSS_HP, getRoleMaxAp } from "@/data/game-rules";
 import { generateWorld } from "./world-generator";
 import crypto from "crypto";
 
@@ -46,6 +46,11 @@ function cachePlayer(p: Player): Player {
   if (!roomPlayerIds.has(p.room_id)) roomPlayerIds.set(p.room_id, new Set());
   roomPlayerIds.get(p.room_id)!.add(p.id);
   return normalized;
+}
+
+function getStartingAp(role: RoleId | null, maxApBonus = 0): number {
+  if (!role) return 0;
+  return getRoleMaxAp(role, maxApBonus);
 }
 
 function scheduleFlush(roomId: string): void {
@@ -172,6 +177,7 @@ async function createRoomAndWorld(mode: RoomMode): Promise<Room> {
 
 export async function createRoom(hostUsername: string, hostRole?: RoleId, mode: RoomMode = "online"): Promise<{ room: Room; player: Player }> {
   const room = await createRoomAndWorld(mode);
+  const startingAp = getStartingAp(hostRole ?? null);
 
   // Create host player
   const rejoinToken = crypto.randomUUID();
@@ -182,7 +188,7 @@ export async function createRoom(hostUsername: string, hostRole?: RoleId, mode: 
       username: hostUsername,
       role: hostRole || null,
       hp: STARTING_HP,
-      ap: 0,
+      ap: startingAp,
       max_ap_bonus: 0,
       base_damage_bonus: 0,
       max_hp_bonus: 0,
@@ -227,7 +233,7 @@ export async function createLocalRoom(
     username: p.username,
     role: p.role || null,
     hp: STARTING_HP,
-    ap: 0,
+    ap: getStartingAp(p.role || null),
     max_ap_bonus: 0,
     base_damage_bonus: 0,
     max_hp_bonus: 0,
@@ -270,6 +276,7 @@ export async function joinRoom(roomCode: string, username: string, role?: RoleId
   if (room.status === "finished") throw new Error("Room is finished");
 
   const rejoinToken = crypto.randomUUID();
+  const startingAp = getStartingAp(role ?? null);
   const { data: player, error: playerErr } = await supabaseAdmin
     .from("players")
     .insert({
@@ -277,7 +284,7 @@ export async function joinRoom(roomCode: string, username: string, role?: RoleId
       username,
       role: role || null,
       hp: STARTING_HP,
-      ap: 0,
+      ap: startingAp,
       max_ap_bonus: 0,
       base_damage_bonus: 0,
       max_hp_bonus: 0,
@@ -556,6 +563,7 @@ export async function getRoomState(roomId: string): Promise<GameStateSnapshot> {
   }
   const players = await getRoomPlayers(roomId);
   const events = await getRoomEvents(roomId);
+  const world = await getWorldEntity(roomId);
 
   const safePlayers = players.map((p) => ({
     ...p,
@@ -567,11 +575,12 @@ export async function getRoomState(roomId: string): Promise<GameStateSnapshot> {
     room: room as Room,
     players: safePlayers,
     events,
+    boss_region: world?.boss_region ?? null,
   };
 }
 
 export async function selectRole(playerId: string, role: RoleId): Promise<boolean> {
-  const { data: player } = await supabaseAdmin.from("players").select("room_id, role").eq("id", playerId).single();
+  const { data: player } = await supabaseAdmin.from("players").select("room_id, role, max_ap_bonus").eq("id", playerId).single();
   if (!player) return false;
 
   // Player already has a role — can't change
@@ -588,7 +597,8 @@ export async function selectRole(playerId: string, role: RoleId): Promise<boolea
     return false;
   }
 
-  const { error } = await supabaseAdmin.from("players").update({ role }).eq("id", playerId);
+  const startingAp = getStartingAp(role, player.max_ap_bonus ?? 0);
+  const { error } = await supabaseAdmin.from("players").update({ role, ap: startingAp }).eq("id", playerId);
   return !error;
 }
 

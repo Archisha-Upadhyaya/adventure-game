@@ -74,7 +74,7 @@ export function getItemBonusDamage(role: RoleId, inventory: ItemId[]): number {
 }
 
 export function hasRerollAbility(role: RoleId, inventory: ItemId[]): boolean {
-  return role === "MAGE" || inventory.includes("arcane_staff");
+  return inventory.includes("arcane_staff");
 }
 
 export interface RoleConfig {
@@ -98,8 +98,8 @@ export const ROLES: Record<RoleId, RoleConfig> = {
     name: "Mage",
     base_damage: 9,
     description:
-      "Arcane caster. Can rewind the last move and reroll.",
-    abilities: ["teleport", "rewind", "reroll"],
+      "Arcane caster. Teleport to any region and rewind moves.",
+    abilities: ["teleport", "rewind"],
   },
   HEALER: {
     id: "HEALER",

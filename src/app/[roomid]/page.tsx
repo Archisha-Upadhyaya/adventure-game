@@ -63,9 +63,44 @@ function regionNameById(id: string): string {
   return r?.name || `Region ${id}`;
 }
 
+const regionAdjacencyCache = new Map<string, Set<string>>();
+
+function getAdjacentRegionIds(regionId: string): string[] {
+  if (regionAdjacencyCache.size === 0) {
+    const graph = new Map<string, Set<string>>();
+    const regions = regionsData.regions as Region[];
+    for (const region of regions) graph.set(region.id, new Set());
+    for (let i = 0; i < regions.length; i++) {
+      for (let j = i + 1; j < regions.length; j++) {
+        const region = regions[i];
+        const other = regions[j];
+        let sharesEdge = false;
+        for (const p1 of region.boundings) {
+          for (const p2 of other.boundings) {
+            const dx = p1.x - p2.x;
+            const dy = p1.y - p2.y;
+            if (Math.sqrt(dx * dx + dy * dy) < 5) {
+              sharesEdge = true;
+              break;
+            }
+          }
+          if (sharesEdge) break;
+        }
+        if (sharesEdge) {
+          graph.get(region.id)?.add(other.id);
+          graph.get(other.id)?.add(region.id);
+        }
+      }
+    }
+    for (const [key, value] of graph) regionAdjacencyCache.set(key, value);
+  }
+
+  return [...(regionAdjacencyCache.get(regionId) ?? [])];
+}
+
 const regionActionsByType: Record<string, { id: RegionActionId; label: string }[]> = {
   forest: [{ id: "search", label: "Search" }, { id: "hunt", label: "Hunt" }, { id: "scout", label: "Scout" }],
-  village: [{ id: "talk", label: "Talk" }, { id: "rest", label: "Rest" }, { id: "trade", label: "Trade" }],
+  village: [{ id: "talk", label: "Talk" }, { id: "trade", label: "Trade" }],
   shrine: [{ id: "pray", label: "Pray" }, { id: "blessing", label: "Blessing" }, { id: "search", label: "Search" }],
   frozen: [{ id: "search", label: "Search" }, { id: "investigate", label: "Investigate" }, { id: "endure", label: "Endure" }],
   desert: [{ id: "search_ruins", label: "Search Ruins" }, { id: "follow_tracks", label: "Follow Tracks" }],
@@ -109,6 +144,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   // Navigator / Rogue interactive ability flows
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [scoutItems, setScoutItems] = useState<{ item_id: string }[] | null>(null);
+  const [teleportActive, setTeleportActive] = useState(false);
   const [divineState, setDivineState] = useState<
     | { step: "choose" }
     | { step: "guess"; kind: "boss" | "treasure"; hint: string }
@@ -247,6 +283,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       on("game:turn" as any, (data: { player_id: string }) => {
         // Turn-based (both modes): the server announces whose turn it is.
         setCurrentTurnPlayerId(data.player_id);
+        setTeleportActive(false);
         // In local hotseat the device follows the turn to the active player.
         if (localModeRef.current) {
           setActivePlayerId(data.player_id);
@@ -573,6 +610,16 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     return false;
   }, [localMode, currentTurnPlayerId]);
 
+  const bossRegionId = gameState?.boss_region ?? null;
+  const currentPlayerRegionId = currentPlayer?.region_id ?? null;
+  const canAttackBoss = Boolean(
+    (localMode || !currentTurnPlayerId || currentPlayer?.id === currentTurnPlayerId) &&
+      currentPlayerRegionId &&
+      bossRegionId &&
+      (currentPlayerRegionId === bossRegionId ||
+        (currentPlayer?.role === "HUNTER" && getAdjacentRegionIds(bossRegionId).includes(currentPlayerRegionId)))
+  );
+
   const handleMove = useCallback(
     (regionId: string) => {
       if (!gameState || gameState.room.status !== "playing") return;
@@ -583,14 +630,9 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   );
 
   const handleAttack = useCallback(() => {
-    if (blockedByNarration() || notMyTurn()) return;
+    if (blockedByNarration() || notMyTurn() || !canAttackBoss) return;
     emit("boss-attack" as any);
-  }, [emit, blockedByNarration, notMyTurn]);
-
-  const handleStay = useCallback(() => {
-    if (blockedByNarration() || notMyTurn()) return;
-    emit("game:stay");
-  }, [emit, blockedByNarration, notMyTurn]);
+  }, [emit, blockedByNarration, notMyTurn, canAttackBoss]);
 
   const handleEndTurn = useCallback(() => {
     if (blockedByNarration() || notMyTurn()) return;
@@ -975,13 +1017,19 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       if (region) {
         setSelectedRegion(region);
         if (gameState?.room.status === "playing") {
-          handleMove(region.id);
+          if (teleportActive) {
+            if (introPhaseRef.current !== "done" || blockedByNarration() || notMyTurn()) return;
+            emit("use-ability" as any, { ability: "teleport", choice: region.id });
+            setTeleportActive(false);
+          } else {
+            handleMove(region.id);
+          }
         }
       } else {
         setSelectedRegion(null);
       }
     },
-    [getRegionAtPoint, gameState, handleMove]
+    [getRegionAtPoint, gameState, handleMove, teleportActive, emit, blockedByNarration, notMyTurn]
   );
 
   const handleCanvasMouseMove = useCallback(
@@ -990,9 +1038,13 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       if (!canvas) return;
       const region = getRegionAtPoint(e.clientX, e.clientY);
       setHoveredRegion(region);
-      canvas.style.cursor = region ? "pointer" : "default";
+      if (teleportActive) {
+        canvas.style.cursor = region ? "crosshair" : "not-allowed";
+      } else {
+        canvas.style.cursor = region ? "pointer" : "default";
+      }
     },
-    [getRegionAtPoint]
+    [getRegionAtPoint, teleportActive]
   );
 
   // Win/Lose screen — full-bleed art for the outcome, no combat log.
@@ -1264,20 +1316,15 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
               <p className="mb-2 text-xs text-zinc-500">It&rsquo;s {turnPlayerName ?? "another hero"}&rsquo;s turn — sit tight.</p>
             )}
             <div className="space-y-2">
-              <button
-                onClick={handleAttack}
-                disabled={!isMyTurn}
-                className="w-full py-2 px-4 bg-red-600/20 hover:bg-red-600/40 border border-red-600/30 rounded text-red-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-red-600/20"
-              >
-                ⚔️ Attack Boss
-              </button>
-              <button
-                onClick={handleStay}
-                disabled={!isMyTurn}
-                className="w-full py-2 px-4 bg-sky-600/20 hover:bg-sky-600/40 border border-sky-600/30 rounded text-sky-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-sky-600/20"
-              >
-                💤 Rest (+HP)
-              </button>
+              {canAttackBoss && (
+                <button
+                  onClick={handleAttack}
+                  disabled={!isMyTurn}
+                  className="w-full py-2 px-4 bg-red-600/20 hover:bg-red-600/40 border border-red-600/30 rounded text-red-400 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-red-600/20"
+                >
+                  ⚔️ Attack Boss
+                </button>
+              )}
               {currentRegionActions.map((action) => (
                 <button
                   key={action.id}
@@ -1421,6 +1468,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
             setScoutItems(null);
           }}
           onScoutCancel={() => setScoutItems(null)}
+          teleportActive={teleportActive}
+          onTeleportToggle={(active) => setTeleportActive(active)}
         />
       )}
 

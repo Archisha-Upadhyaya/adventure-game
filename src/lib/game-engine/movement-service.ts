@@ -43,7 +43,8 @@ async function applyHunterForestHealing(player: { id: string; role: string | nul
 
 export async function resolveMovement(
   playerId: string,
-  targetRegionId: string
+  targetRegionId: string,
+  teleport = false
 ): Promise<MovementResult> {
   const player = await getPlayer(playerId);
   if (!player) throw new Error('Player not found');
@@ -54,9 +55,11 @@ export async function resolveMovement(
   if (!currentRegionId) throw new Error('Player has no current position');
   if (currentRegionId === targetRegionId) throw new Error('Already in this region');
 
-  const neighbors = getNeighbors(currentRegionId);
-  if (!neighbors.includes(targetRegionId)) {
-    throw new Error('Can only move to adjacent regions');
+  if (!teleport) {
+    const neighbors = getNeighbors(currentRegionId);
+    if (!neighbors.includes(targetRegionId)) {
+      throw new Error('Can only move to adjacent regions');
+    }
   }
 
   let apCost = 1;
@@ -73,7 +76,7 @@ export async function resolveMovement(
     inventory: [...player.inventory],
     hidden_items: worldEntity ? JSON.parse(JSON.stringify(worldEntity.hidden_items)) : [],
     quest_states: JSON.parse(JSON.stringify(player.quest_states ?? [])),
-    wasTeleport: false,
+    wasTeleport: teleport,
   });
 
   const hpAfter = player.hp;

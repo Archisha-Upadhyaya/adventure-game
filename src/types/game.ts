@@ -44,7 +44,6 @@ export type RegionActionId =
   | "talk"
   | "pray"
   | "trade"
-  | "rest"
   | "hunt"
   | "scout"
   | "blessing"
@@ -264,6 +263,7 @@ export interface GameStateSnapshot {
   room: Room;
   players: Player[];
   events: RoomEvent[];
+  boss_region: string | null;
 }
 
 // Socket event types
@@ -318,7 +318,6 @@ export interface ClientToServerEvents {
   "game:attack": () => void;
   "game:use-item": (itemId: ItemId) => void;
   "game:use-ability": (abilityName: string) => void;
-  "game:stay": () => void;
   "game:rejoin": (rejoinToken: string) => void;
   "game:surrender": () => void;
   "roll-start": () => void;

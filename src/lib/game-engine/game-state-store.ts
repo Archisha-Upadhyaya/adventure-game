@@ -12,6 +12,7 @@ interface RoomGameState {
   treasureFound: boolean;
   playerPositions: Map<string, PlayerPosition>; // playerId -> position
   teleportCounts: Map<string, number>; // playerId -> mage teleports used
+  teleportLastUsedRound: Map<string, number>; // playerId -> round when teleport was last used
   // Armed one-shot item effects, e.g. "free_move" from Shadowfang. playerId -> effects.
   pendingItemEffects: Map<string, Set<string>>;
   // Whose turn it is right now (turn-based play, both modes). null until game start.
@@ -30,6 +31,7 @@ export function initRoomState(roomId: string, bossHp: number): void {
     treasureFound: false,
     playerPositions: new Map(),
     teleportCounts: new Map(),
+    teleportLastUsedRound: new Map(),
     pendingItemEffects: new Map(),
     currentTurnPlayerId: null,
     round: 1,
@@ -156,6 +158,16 @@ export function decrementTeleportCount(roomId: string, playerId: string): number
   const next = Math.max(0, (state.teleportCounts.get(playerId) ?? 0) - 1);
   state.teleportCounts.set(playerId, next);
   return next;
+}
+
+/** Get the round when the Mage last teleported. Returns 0 if never used. */
+export function getTeleportLastUsedRound(roomId: string, playerId: string): number {
+  return roomStates.get(roomId)?.teleportLastUsedRound.get(playerId) ?? 0;
+}
+
+/** Record the round when the Mage used teleport. */
+export function setTeleportLastUsedRound(roomId: string, playerId: string, round: number): void {
+  roomStates.get(roomId)?.teleportLastUsedRound.set(playerId, round);
 }
 
 export function getRoomGameState(roomId: string): RoomGameState | null {

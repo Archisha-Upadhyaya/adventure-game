@@ -33,6 +33,10 @@ import {
   getCurrentTurn,
   setCurrentTurn,
   incrementRound,
+  getRound,
+  getTeleportLastUsedRound,
+  setTeleportLastUsedRound,
+  incrementTeleportCount,
 } from "./game-engine/game-state-store";
 import { drainAp, getMaxAp, refreshTurnAp, spendAp } from "./game-engine/action-points";
 import { acceptQuest, getQuestOfferForRegion, rejectQuest } from "./game-engine/quest-service";
@@ -170,7 +174,7 @@ function advanceTurn(
 async function advanceIfOutOfAp(
   io: Server,
   info: { playerId: string; roomId: string },
-  state: { room: { mode?: string }; players: Player[] }
+  _state: { room: { mode?: string }; players: Player[] }
 ): Promise<void> {
   const player = await getPlayer(info.playerId);
   if (!player) return;
@@ -179,7 +183,6 @@ async function advanceIfOutOfAp(
     ap: player.ap ?? 0,
     max_ap: getMaxAp(player),
   });
-  if ((player.ap ?? 0) <= 0) advanceTurn(io, info, state);
 }
 
 /**
@@ -553,68 +556,6 @@ export function setupSocketHandlers(io: Server) {
       }
     });
 
-    // === Rest (stay in place; costs 1 AP and can heal in safe regions) ===
-    socket.on("game:stay", async () => {
-      const info = socketPlayers.get(socket.id);
-      if (!info) return socket.emit("game:error", { message: "Not in a room" });
-      if (notYourTurn(socket, info)) return;
-
-      try {
-        const player = await getPlayer(info.playerId);
-        if (!player || !player.region_id) return;
-
-        const worldEntity = await getWorldEntity(info.roomId);
-        if (!worldEntity) return;
-
-        const { getRegionById } = await import("./game-engine/movement");
-        const playerRegionId = getPlayerPosition(info.roomId, info.playerId);
-        if (!playerRegionId) return;
-        const region = getRegionById(playerRegionId);
-        if (!region) return;
-
-        // Can't rest inside a toxic region.
-        const toxicRegions = Array.isArray(worldEntity.toxic_regions) ? worldEntity.toxic_regions : [];
-        if (toxicRegions.some((t: any) => t.region_id === playerRegionId)) {
-          return socket.emit("game:error", { message: "Cannot rest in a toxic region" });
-        }
-
-        const spent = await spendAp(info.playerId, 1);
-        io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: spent.ap, max_ap: spent.maxAp });
-
-        const maxHp = 100 + (player.max_hp_bonus ?? 0);
-        const healedHp = Math.min(maxHp, player.hp + Math.max(5, region.healing || 8));
-        const actual = healedHp - player.hp;
-        if (actual > 0) {
-          await updatePlayer(info.playerId, { hp: healedHp });
-          io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: healedHp });
-        }
-
-        await addRoomEvent(
-          info.roomId,
-          info.playerId,
-          "REST",
-          `${player.username} rested and recovered +${actual} HP`,
-          null
-        );
-
-        const worldEntityForNarrative = await getWorldEntity(info.roomId);
-        const events = (await getRoomState(info.roomId)).events;
-        narrateAsync(io, info.roomId, {
-          action: `${player.username} (${player.role}) rests in ${getRegionName(playerRegionId)}, regaining their strength.`,
-          player: { username: player.username, role: player.role, hp: player.hp },
-          worldEntity: worldEntityForNarrative,
-          recentEvents: events,
-          regionName: getRegionName(playerRegionId),
-        });
-
-        const freshState = await getRoomState(info.roomId);
-        io.to(info.roomId).emit("game:state", freshState);
-        await advanceIfOutOfAp(io, info, freshState);
-      } catch (err: any) {
-        socket.emit("game:error", { message: err.message });
-      }
-    });
-
     // === Use Ability ===
     socket.on("use-ability", async (data: { ability: string; target_player_id?: string; choice?: string }) => {
       const info = socketPlayers.get(socket.id);
@@ -630,6 +571,7 @@ export function setupSocketHandlers(io: Server) {
           "revive",
           "transfer-hp",
           "rewind",
+          "teleport",
           "scout-reveal",
           "survey-region",
           "divine-hint",
@@ -682,8 +624,13 @@ export function setupSocketHandlers(io: Server) {
           }
 
           case Role.MAGE: {
-            // Rewind: undo the player's last move, restoring the pre-move state.
+            // Rewind: undo the player's last move (max 3 per game, costs 1 AP).
             if (ability === "rewind") {
+              const rewindCount = getAbilityUseCount(info.roomId, info.playerId, "rewind");
+              if (rewindCount >= 3) {
+                socket.emit("game:error", { message: "Rewind already used 3 times this game" });
+                break;
+              }
               await chargeAbilityAp();
               const snap = popMoveSnapshot(info.roomId, info.playerId);
               if (!snap) {
@@ -691,8 +638,6 @@ export function setupSocketHandlers(io: Server) {
                 break;
               }
               setPlayerPosition(info.roomId, info.playerId, snap.region_id);
-              // Undoing a teleport move refunds its step, so the next teleport is
-              // priced as if this one never happened. Normal moves don't touch it.
               await updatePlayer(info.playerId, {
                 hp: snap.hp,
                 ap: snap.ap,
@@ -711,6 +656,40 @@ export function setupSocketHandlers(io: Server) {
               });
               await addRoomEvent(info.roomId, info.playerId, "REWIND", `${player.username} rewound time, undoing their last move`, null);
               io.to(info.roomId).emit("game:state", await getRoomState(info.roomId));
+              incrementAbilityUseCount(info.roomId, info.playerId, "rewind");
+            }
+
+            // Teleport: move to any region (once per 3 rounds, costs 1 AP).
+            else if (ability === "teleport") {
+              const targetRegionId = data.choice;
+              if (!targetRegionId || typeof targetRegionId !== "string") {
+                socket.emit("game:error", { message: "Teleport requires a target region" });
+                break;
+              }
+              const currentRound = getRound(info.roomId);
+              const lastUsed = getTeleportLastUsedRound(info.roomId, info.playerId);
+              if (lastUsed > 0 && currentRound - lastUsed < 3) {
+                socket.emit("game:error", { message: `Teleport on cooldown — available in ${3 - (currentRound - lastUsed)} round(s)` });
+                break;
+              }
+              await chargeAbilityAp();
+              try {
+                const result = await resolveMovement(info.playerId, targetRegionId, true);
+                setTeleportLastUsedRound(info.roomId, info.playerId, currentRound);
+                incrementTeleportCount(info.roomId, info.playerId);
+
+                io.to(info.roomId).emit("game:player-moved", result);
+                io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: result.hp_after });
+                io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: result.ap_after, max_ap: getMaxAp(player) });
+                if (result.item_found) io.to(info.roomId).emit("game:item-found", { player_id: info.playerId, item_id: result.item_found });
+                if (result.boss_discovered) io.to(info.roomId).emit("game:boss-discovered", { region_id: targetRegionId });
+
+                await addRoomEvent(info.roomId, info.playerId, "TELEPORT", `${player.username} teleported to ${getRegionName(targetRegionId)}`, null);
+                io.to(info.roomId).emit("game:state", await getRoomState(info.roomId));
+                await advanceIfOutOfAp(io, info, await getRoomState(info.roomId));
+              } catch (err: any) {
+                socket.emit("game:error", { message: err.message });
+              }
             } else {
               socket.emit("game:error", { message: "Unknown mage action" });
             }

@@ -142,7 +142,7 @@ const sections: Section[] = [
       <div className="space-y-1.5">
         <Row k="Move to adjacent region" v="1 AP" />
         <Row k="Search / Investigate / Observe / Talk / Pray / Trade" v="1 AP" />
-        <Row k="Role ability / Attack Boss / Rest" v="1 AP" />
+        <Row k="Role ability / Attack Boss" v="1 AP" />
         <p className="text-zinc-400">
           AP refreshes at the start of each turn. Unused AP is lost when the turn ends.
           Most roles start with 3 AP; Rogues start with 5 AP.
@@ -157,7 +157,7 @@ const sections: Section[] = [
     body: (
       <div className="space-y-1.5">
         <Row k="Camp / Outpost" v="HP recovery" />
-        <Row k="Village" v="Rest / Talk / Trade" />
+        <Row k="Village" v="Talk / Trade" />
         <Row k="Temple / Shrine" v="Pray / Blessing / Search" />
         <p className="text-zinc-400">
           Healing and region actions are deterministic. AI may narrate outcomes, but never decides
@@ -214,7 +214,7 @@ const sections: Section[] = [
         <Row k="Hero rolls higher" v="Boss takes Diff + Base + Bonuses" />
         <Row k="Boss rolls higher" v="Hero loses HP = Difference" />
         <p className="text-zinc-400">
-          Warrior adds +1 to rolls; Mage / Arcane Staff may reroll once. The Boss stays hidden
+          Warrior adds +1 to rolls; Arcane Staff grants one boss-reroll. The Boss stays hidden
           until encountered (or revealed by a Hunter).
         </p>
       </div>
@@ -248,7 +248,7 @@ const sections: Section[] = [
         </div>
         <ul className="space-y-1 text-zinc-300">
           <li><b>Warrior</b> — +1 boss rolls, halves toxic damage.</li>
-          <li><b>Mage</b> — Can rewind the last move and reroll.</li>
+          <li><b>Mage</b> — Teleport to any region, rewind moves.</li>
           <li><b>Healer</b> — Full heal/revive once, transfer HP.</li>
           <li><b>Rogue</b> — 5 AP per turn, reveal one hidden item.</li>
           <li><b>Navigator</b> — Ask if a route is safe, reveal a nearby location.</li>
