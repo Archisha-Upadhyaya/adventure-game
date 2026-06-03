@@ -25,8 +25,9 @@ export async function POST(request: Request) {
       return Response.json({ error: "text required" }, { status: 400 });
     }
 
-    // Cap length to keep latency reasonable.
-    const spoken = text.trim().slice(0, 400);
+    // Cap length to keep latency reasonable. Generous enough for the full opening
+    // narration to be read in one piece (PlayAI TTS handles long input fine).
+    const spoken = text.trim().slice(0, 1500);
 
     const res = await fetch(GROQ_TTS_URL, {
       method: "POST",

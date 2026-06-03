@@ -281,16 +281,18 @@ export async function rejoinRoom(rejoinToken: string): Promise<{ room: Room; pla
   const room = sessionRow.rooms as any;
   if (!room || room.status === "finished") return null;
 
-  // Seed cache from every persisted (flushed) row so the full roster resumes in
-  // memory — even on a fresh server process that never saw the create call.
+  // Resume the roster in memory. CRITICAL: on a warm process the in-memory cache is
+  // the source of truth — it holds the latest hp/stamina/inventory/region. A reload
+  // disconnects then immediately reconnects, and the disconnect's DB flush may not
+  // have landed yet, so the DB row can be stale. Therefore prefer the LIVE cached
+  // player when present; only fall back to the DB row on a cold process.
   let sessionPlayer: Player | null = null;
   for (const r of sorted as any[]) {
     const { rooms: _rooms, ...playerRow } = r;
     const isSession = playerRow.id === sessionRow.id;
-    const cached = cachePlayer({
-      ...(playerRow as Player),
-      connected: isSession ? true : playerRow.connected ?? true,
-    });
+    const live = playerCache.get(playerRow.id);
+    const base = live ?? (playerRow as Player);
+    const cached = cachePlayer({ ...base, connected: isSession ? true : base.connected ?? true });
     if (isSession) sessionPlayer = cached;
   }
 

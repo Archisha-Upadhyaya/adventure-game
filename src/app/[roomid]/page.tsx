@@ -6,6 +6,7 @@ import { useNarratorAudio } from "@/hooks/useNarratorAudio";
 import { Rulebook } from "@/components/Rulebook";
 import { DiceRoller } from "@/components/DiceRoller";
 import { ActionBar } from "@/components/ActionBar";
+import { CloudOverlay } from "@/components/CloudOverlay";
 import toast, { Toaster } from "react-hot-toast";
 import type {
   Player,
@@ -91,6 +92,15 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     | { step: "guess"; kind: "boss" | "treasure"; hint: string }
     | null
   >(null);
+  // Intro cinematic phases: "pending" (clouds cover the map, pre-start),
+  // "playing" (narrator delivers the opening, clouds still up), "done" (parted/gone).
+  // Default "done" so a rejoin shows the map immediately; the init effect flips it to
+  // "pending" only when the intro genuinely hasn't been shown yet.
+  const [introPhase, setIntroPhase] = useState<"pending" | "playing" | "done">("done");
+  const [introText, setIntroText] = useState<string | null>(null);
+  // Keep the cloud layer mounted through the ~2.6s parting animation, then drop it.
+  const [cloudsMounted, setCloudsMounted] = useState(false);
+  const introInitRef = useRef(false);
 
   const { speak, enabled: voiceEnabled, setEnabled: setVoiceEnabled, narrating, stopAll } =
     useNarratorAudio();
@@ -99,6 +109,46 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   useEffect(() => {
     narratingRef.current = narrating;
   }, [narrating]);
+
+  // Decide ONCE (from the first game state) whether the intro should play. If the DB
+  // intro flag is already false, or the game is past the lobby, skip straight to the
+  // revealed map — so a rejoin never replays the intro.
+  useEffect(() => {
+    if (!gameState || introInitRef.current) return;
+    introInitRef.current = true;
+    if (!gameState.room.intro || gameState.room.status !== "waiting") {
+      setIntroPhase("done");
+    } else {
+      setIntroPhase("pending");
+    }
+  }, [gameState]);
+
+  // Safety: if our record already has a starting region, never show the roll dialog
+  // (covers a refresh where the position was restored from the DB).
+  useEffect(() => {
+    if (currentPlayer?.region_id) setNeedRoll(false);
+  }, [currentPlayer?.region_id]);
+
+  // Mount the cloud layer while the intro runs; keep it mounted briefly after "done"
+  // so the parting animation can play out before it unmounts.
+  useEffect(() => {
+    if (introPhase !== "done") {
+      setCloudsMounted(true);
+      return;
+    }
+    const t = setTimeout(() => setCloudsMounted(false), 2700);
+    return () => clearTimeout(t);
+  }, [introPhase]);
+
+  // Part the clouds the instant the opening narration finishes speaking.
+  useEffect(() => {
+    if (introPhase !== "playing") return;
+    if (narrating) {
+      introSpokeRef.current = true;
+    } else if (introSpokeRef.current) {
+      setIntroPhase("done");
+    }
+  }, [narrating, introPhase]);
 
   // Refs so the socket callbacks (registered once) always see live state.
   const localRollRef = useRef(localRoll);
@@ -117,6 +167,17 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   useEffect(() => {
     usernameRef.current = username;
   }, [username]);
+  const introPhaseRef = useRef(introPhase);
+  useEffect(() => {
+    introPhaseRef.current = introPhase;
+  }, [introPhase]);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+  // Tracks whether the intro narration has actually begun speaking, so we can part
+  // the clouds the moment it finishes.
+  const introSpokeRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -143,7 +204,12 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       on("game:you" as any, (data: { player: Player }) => {
         // The server tells us which player record is ours on (re)join.
         setCurrentPlayer(data.player);
-        if (!data.player.region_id) setNeedRoll(true);
+        // Only prompt for a roll if the player truly has no starting region
+        if (!data.player.region_id) {
+          setNeedRoll(true);
+        } else {
+          setNeedRoll(false);
+        }
       }),
       on("game:local-control" as any, (data: { players: Player[]; active_player_id: string }) => {
         // Local hotseat: this device controls every player; default to the host.
@@ -208,6 +274,23 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           style: { ...toastStyle, color: "#fbbf24" },
           duration: 4000,
         });
+        // Keep the clouds up while the opening narration plays. A safety timer parts
+        // them even if the intro text never arrives.
+        setIntroPhase((p) => (p === "done" ? p : "playing"));
+        setTimeout(() => setIntroPhase("done"), 24000);
+      }),
+      on("game:intro" as any, (data: { text: string }) => {
+        // The opening narration: show the full text over the clouds and read it aloud.
+        // The clouds part automatically when the narration finishes (see the effect
+        // below); these timers are only a fallback so they never get stuck.
+        if (!data.text) return;
+        introSpokeRef.current = false;
+        setIntroText(data.text);
+        setIntroPhase((p) => (p === "done" ? p : "playing"));
+        speak(data.text);
+        const reading = Math.min(30000, Math.max(12000, data.text.length * 45));
+        const ms = voiceEnabledRef.current ? 90000 : reading;
+        setTimeout(() => setIntroPhase("done"), ms);
       }),
       on("game:combat-result", (result) => {
         setCombatResult(result);
@@ -409,8 +492,10 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   }, [emit, setVoiceEnabled]);
 
   const handleRollStart = useCallback(() => {
+    // Don't allow rolling if game already started or player already has a position
+    if (gameState?.room.status !== "waiting" || currentPlayer?.region_id) return;
     emit("roll-start" as any);
-  }, [emit]);
+  }, [emit, gameState, currentPlayer]);
 
   // Local hotseat: keep the controlled player's record fresh from authoritative state.
   useEffect(() => {
@@ -453,7 +538,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const handleMove = useCallback(
     (regionId: string) => {
       if (!gameState || gameState.room.status !== "playing") return;
-      if (blockedByNarration() || notMyTurn()) return;
+      if (introPhaseRef.current !== "done" || blockedByNarration() || notMyTurn()) return;
       const teleport = teleportActive && currentPlayer?.role === "MAGE";
       emit("player-move" as any, { target_region_id: regionId, teleport });
     },
@@ -470,9 +555,15 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     emit("game:stay");
   }, [emit, blockedByNarration, notMyTurn]);
 
+  const handleSurrender = useCallback(() => {
+    if (confirm("Are you sure you want to surrender? This will end the game in defeat for everyone.")) {
+      emit("game:surrender" as any);
+    }
+  }, [emit]);
+
   const handleUseAbility = useCallback(
     (ability: string, targetPlayerId?: string, choice?: string) => {
-      if (blockedByNarration() || notMyTurn()) return;
+      if (introPhaseRef.current !== "done" || blockedByNarration() || notMyTurn()) return;
       // Teleport is a client-side toggle (no server call): while ON the Mage's
       // moves teleport for an escalating flat stamina cost.
       if (ability === "teleport") {
@@ -507,7 +598,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
   const handleUseItem = useCallback(
     (itemId: string) => {
-      if (notMyTurn()) return;
+      if (introPhaseRef.current !== "done" || notMyTurn()) return;
       if (itemId === "mystic_potion") {
         setUseItemChoice("mystic_potion");
         return;
@@ -953,7 +1044,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
 
       {/* Starting-position dice roll (online: just me) */}
-      {needRoll && !localMode && (
+      {needRoll && !localMode && gameState?.room.status === "waiting" && (
         <DiceRoller result={startRoll} regionName={startRegionName} onRoll={handleRollStart} />
       )}
 
@@ -982,6 +1073,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           onMouseLeave={() => setHoveredRegion(null)}
           className="absolute inset-0 w-full h-full"
         />
+        {/* Cloud cover for the opening intro — parts to reveal the map. */}
+        {cloudsMounted && (
+          <CloudOverlay
+            revealed={introPhase === "done"}
+            title="Welcome, Adventurers"
+            text={introPhase === "playing" ? introText ?? undefined : undefined}
+          />
+        )}
       </div>
 
       {/* Narrative ticker - bottom center */}
@@ -1193,6 +1292,17 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
               </tbody>
             </table>
           </div>
+        )}
+
+        {/* Surrender — any living hero may give up, on or off their turn. Solo → the
+            game ends in defeat; multiplayer → they're out and the others fight on. */}
+        {gameState?.room.status === "playing" && currentPlayer && currentPlayer.hp > 0 && (
+          <button
+            onClick={handleSurrender}
+            className="w-full py-2 px-4 bg-red-900/30 hover:bg-red-900/50 border border-red-800/50 rounded text-red-300 text-sm font-medium transition-colors"
+          >
+            🏳️ Surrender
+          </button>
         )}
 
         {error && (

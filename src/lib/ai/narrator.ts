@@ -21,6 +21,64 @@ const COOLDOWN_MS = 800;
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL = "llama-3.1-8b-instant";
 
+/**
+ * The full opening narration — a fixed, location-free paragraph read aloud by the TTS
+ * when the game first begins. It uses ONLY the boss name, never any region/location.
+ */
+export function introFallback(bossName: string): string {
+  return (
+    `Welcome, adventurers, to the Schattenreich — a realm once shared in peace by elves, ` +
+    `dwarves, and humans alike, where forests sang and mountains stood proud against the sky. ` +
+    `That peace has been shattered. The dark lord ${bossName} has risen, and its minions now ` +
+    `pour across the land, smothering every village in shadow and turning the wilds against all ` +
+    `who dare to wander them. Yet hope is not wholly lost. Somewhere in this broken world lies ` +
+    `an ancient treasure with the power to drive back the darkness — but it is guarded, and the ` +
+    `beast must fall before it can be claimed. Gather your courage, heroes, and stand together. ` +
+    `The fate of the Schattenreich now rests in your hands.`
+  );
+}
+
+/**
+ * The opening narration spoken when the game first begins. It sets the scene from the
+ * world's boss name only — it must NEVER reveal locations (boss/treasure regions,
+ * directions, or where anything is hidden), so we deliberately pass no region data.
+ */
+export async function generateIntro(bossName: string): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return introFallback(bossName);
+
+  const system =
+    "You are the opening narrator of a dark-fantasy co-op adventure. Write a stirring " +
+    "welcome of 2 to 4 sentences, addressed to 'adventurers'. Establish a world once shared " +
+    "in peace by elves, dwarves and humans, now infested by a dark lord's minions. You MAY " +
+    "name the dark lord. CRITICAL: do NOT reveal or hint at ANY specific place, region, " +
+    "direction, or where anything (the lord, treasure, items) is located. No numbers, no game " +
+    "mechanics. Second person, present tense.";
+  const user = `The dark lord is named ${bossName}. Write the opening welcome.`;
+
+  try {
+    const res = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        max_tokens: 180,
+        temperature: 0.9,
+      }),
+    });
+    if (!res.ok) return introFallback(bossName);
+    const data = await res.json();
+    const text = (data?.choices?.[0]?.message?.content ?? "").trim().replace(/\s+/g, " ");
+    return text || introFallback(bossName);
+  } catch {
+    return introFallback(bossName);
+  }
+}
+
 /** Look up a region's terrain type from its display name. */
 function regionTypeByName(name?: string): string | null {
   if (!name) return null;

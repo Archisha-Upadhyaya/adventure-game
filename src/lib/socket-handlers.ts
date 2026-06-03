@@ -35,7 +35,7 @@ import {
   setCurrentTurn,
 } from "./game-engine/game-state-store";
 import { BASE_BOSS_HP } from "@/data/game-rules";
-import { generateNarrative } from "./ai/narrator";
+import { generateNarrative, introFallback } from "./ai/narrator";
 import regionsData from "@/data/regions.json";
 
 const roomSockets = new Map<string, Set<string>>();
@@ -242,12 +242,14 @@ export function setupSocketHandlers(io: Server) {
 
           socket.emit("rejoin-token", { rejoin_token: player.rejoin_token });
 
-          // If the player hasn't rolled for a starting position yet, prompt them to.
-          if (!getPlayerPosition(room.id, player.id) && !player.region_id) {
-            socket.emit("game:need-roll");
-          } else if (!getPlayerPosition(room.id, player.id) && player.region_id) {
-            // Restore in-memory position after a rejoin
+          // Restore in-memory position from DB if player has a region_id
+          if (player.region_id && !getPlayerPosition(room.id, player.id)) {
             setPlayerPosition(room.id, player.id, player.region_id);
+          }
+
+          // Only prompt for a roll if the game hasn't started AND player has no position
+          if (room.status === "waiting" && !getPlayerPosition(room.id, player.id) && !player.region_id) {
+            socket.emit("game:need-roll");
           }
         }
 
@@ -265,8 +267,11 @@ export function setupSocketHandlers(io: Server) {
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
 
       try {
+        const roomState = await getRoomState(info.roomId);
         // Already rolled? Don't allow re-rolling.
         if (getPlayerPosition(info.roomId, info.playerId)) return;
+        // Game already started? No more rolling.
+        if (roomState.room.status !== "waiting") return;
 
         // Six starting regions, one per die face (villages, shrines, outposts).
         const startRegions = ["8", "14", "6", "9", "18", "22"];
@@ -311,24 +316,28 @@ export function setupSocketHandlers(io: Server) {
           return socket.emit("game:error", { message: "Game already started" });
         }
 
-        await updateRoomStatus(info.roomId, "playing");
-        io.to(info.roomId).emit("game:started");
+        // Is this the very first start? (intro flag still true → play the intro.)
+        const firstStart = state.room.intro !== false;
 
+        await updateRoomStatus(info.roomId, "playing");
+        // Mark the intro as shown so it never replays on rejoin.
+        const { supabaseAdmin } = await import("@/lib/supabase");
+        await supabaseAdmin.from("rooms").update({ intro: false }).eq("id", state.room.id);
+
+        io.to(info.roomId).emit("game:started");
         await addRoomEvent(info.roomId, null, "SYSTEM", "Game started!", null);
 
         const worldEntity = await getWorldEntity(info.roomId);
         const freshState = await getRoomState(info.roomId);
         const bossName = (worldEntity as any)?.healing_regions?._meta?.boss_name || "the Dark One";
-        const playerNames = freshState.players.map((p) => p.username).join(", ");
-        narrateAsync(io, info.roomId, {
-          action: `The adventure begins! ${playerNames} enter the Schattenreich. ${bossName} awaits in the shadows.`,
-          player: { username: freshState.players[0]?.username || "Hero", role: freshState.players[0]?.role, hp: freshState.players[0]?.hp || 100 },
-          worldEntity,
-          recentEvents: [],
-          bossName,
-        });
 
         io.to(info.roomId).emit("game:state", freshState);
+
+        // Opening cinematic: a full, fixed welcome that names the dark lord but reveals
+        // NO locations. Read aloud by the TTS; the client parts the clouds when it ends.
+        if (firstStart) {
+          io.to(info.roomId).emit("game:intro", { text: introFallback(bossName) });
+        }
 
         // Turn-based for both modes — the first player in roster order leads off.
         if (freshState.players.length > 0) {
@@ -789,6 +798,45 @@ export function setupSocketHandlers(io: Server) {
       }
     });
 
+    // === Surrender ===
+    // The hero gives up: they're marked out (hp 0) and skipped in the turn order.
+    // If that leaves nobody standing — i.e. a solo game, or the last hero — the whole
+    // game ends in defeat. Otherwise the remaining heroes fight on.
+    socket.on("game:surrender", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      try {
+        const player = await getPlayer(info.playerId);
+        if (!player || player.hp <= 0) return;
+
+        await updatePlayer(info.playerId, { hp: 0 });
+        await addRoomEvent(info.roomId, info.playerId, "SURRENDER", `${player.username} surrendered`, null);
+        io.to(info.roomId).emit("game:hp-updated", { player_id: info.playerId, hp: 0 });
+
+        const players = await getRoomPlayers(info.roomId);
+        const anyAlive = players.some((p) => p.hp > 0);
+
+        if (!anyAlive) {
+          // No heroes left → defeat for the whole room.
+          await updateRoomStatus(info.roomId, "finished");
+          await clearRoomRejoinTokens(info.roomId);
+          io.to(info.roomId).emit("game:over", { winner: "LOSE" });
+          await flushRoom(info.roomId);
+          return;
+        }
+
+        // Others fight on. Push fresh state, and if it was this hero's turn, pass it.
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+        if (getCurrentTurn(info.roomId) === info.playerId) {
+          advanceTurn(io, info, freshState);
+        }
+      } catch (err: any) {
+        socket.emit("game:error", { message: err.message });
+      }
+    });
+
     // === Narrator toggle (server-side gate so no Groq calls when muted) ===
     socket.on("narrator:toggle", (data: { enabled: boolean }) => {
       const info = socketPlayers.get(socket.id);
@@ -819,7 +867,8 @@ export function setupSocketHandlers(io: Server) {
           player_id: info.playerId,
         });
 
-        // Persist the latest in-memory state so a rejoin restores it.
+        // Persist the latest in-memory state (incl. region_id) so a rejoin restores
+        // the player's position instead of forcing them to roll again.
         await flushRoom(info.roomId);
       }
       console.log(`Socket disconnected: ${socket.id}`);

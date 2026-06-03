@@ -8,7 +8,7 @@ import { checkHiddenItems } from './item-service';
 import { checkBossProximity } from './combat-service';
 import { checkTreasure } from './treasure-service';
 import { getPlayerPosition, setPlayerPosition, saveMoveSnapshot, getTeleportCount, incrementTeleportCount, consumeItemEffect } from './game-state-store';
-import { findPath, getNeighbors } from './movement';
+import { getNeighbors } from './movement';
 import regionsData from '@/data/regions.json';
 
 function getRegionDisplayName(regionId: string): string {
@@ -54,23 +54,24 @@ export async function resolveMovement(
   if (!currentRegionId) throw new Error('Player has no current position');
   if (currentRegionId === targetRegionId) throw new Error('Already in this region');
 
-  // Multi-region movement: find the shortest path through adjacent regions.
-  // Stamina is charged per region crossed (5 each, 3 for the Rogue); only the
-  // FINAL destination's effects apply — regions merely passed through do not.
-  const path = findPath(currentRegionId, targetRegionId);
-  if (!path) throw new Error('No route to that region');
-
-  const regionsCrossed = path.length - 1;
-
-  // Mage "Teleport" (an ability the Mage toggles ON for a move): the move costs a
-  // flat stamina toll regardless of how many regions are crossed, and that toll
-  // grows by 5 with every teleport actually used — 5, 10, 15, … The counter only
-  // advances on teleport moves, so normal moves in between don't change the price.
+  // Single-step movement: players can only move to adjacent regions (1 step at a time).
+  // Mage teleport allows moving any distance for a flat stamina toll.
   const isMageTeleport = player.role === 'MAGE' && !!opts.teleport;
+  
+  if (!isMageTeleport) {
+    // Normal movement: can only move to adjacent regions
+    const neighbors = getNeighbors(currentRegionId);
+    if (!neighbors.includes(targetRegionId)) {
+      throw new Error('Can only move to adjacent regions');
+    }
+  }
+
+  // Mage "Teleport": the move costs a flat stamina toll that grows by 5 with every
+  // teleport used — 5, 10, 15, … The counter only advances on teleport moves.
   const teleportNumber = isMageTeleport ? getTeleportCount(player.room_id, playerId) + 1 : 0;
   let staminaCost = isMageTeleport
     ? teleportNumber * MAGE_TELEPORT_STAMINA_STEP
-    : regionsCrossed * getMovementCost(player.role);
+    : getMovementCost(player.role);
 
   // Shadowfang: a single armed "free move" waives this move's stamina cost.
   const freeMove = consumeItemEffect(player.room_id, playerId, 'free_move');
@@ -106,7 +107,7 @@ export async function resolveMovement(
     `${player.username} ${isMageTeleport ? 'teleported' : 'moved'} to ${getRegionDisplayName(targetRegionId)}`,
     isMageTeleport
       ? `Teleport #${teleportNumber} · spent ${staminaCost} stamina`
-      : `Crossed ${regionsCrossed} region${regionsCrossed === 1 ? '' : 's'} · spent ${staminaCost} stamina`
+      : `Spent ${staminaCost} stamina`
   );
 
   // Destination effects only.

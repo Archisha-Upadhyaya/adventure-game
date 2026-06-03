@@ -10,6 +10,7 @@ create table rooms (
   id          uuid primary key default gen_random_uuid(),
   room_code   text not null unique,
   status      text not null default 'waiting',  -- waiting | role_selection | playing | finished
+  intro       boolean not null default true,
   mode        text not null default 'online',   -- online | local (hotseat: one device runs every player)
   created_at  timestamptz not null default now()
 );

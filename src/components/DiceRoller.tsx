@@ -86,6 +86,17 @@ export function DiceRoller({
     return () => clearTimeout(t);
   }, [result]);
 
+  // Safety: if the server never answers (dropped socket / rejected roll), don't tumble
+  // forever — stop after 7s and let the player click to try again.
+  useEffect(() => {
+    if (!rolling || result != null) return;
+    const t = setTimeout(() => {
+      setRolling(false);
+      setClicked(false);
+    }, 7000);
+    return () => clearTimeout(t);
+  }, [rolling, result]);
+
   const handleClick = () => {
     if (clicked || result != null) return;
     setClicked(true);

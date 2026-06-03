@@ -23,8 +23,8 @@ export type RoomStatus = "waiting" | "role_selection" | "playing" | "finished";
 export type RoomMode = "online" | "local";
 export type GameResult = "WIN" | "LOSE" | null;
 
-export const MAX_HP = 150;
-export const MAX_STAMINA = 150;
+export const MAX_HP = 100;
+export const MAX_STAMINA = 100;
 
 export interface Point {
   x: number;
@@ -52,6 +52,7 @@ export interface Room {
   id: string;
   room_code: string;
   status: RoomStatus;
+  intro: boolean;
   // "online": one player per device (default). "local": one device runs a hotseat
   // game controlling every player in the room, with a single rejoin token.
   mode: RoomMode;
@@ -212,6 +213,8 @@ export interface ServerToClientEvents {
   "boss-battle-result": (result: BossCombatResult) => void;
   "rejoin-token": (data: { rejoin_token: string }) => void;
   "game:narrative": (data: { text: string }) => void;
+  "game:intro": (data: { text: string }) => void;
+  "game:turn": (data: { player_id: string }) => void;
   "game:rejoin-failed": () => void;
 }
 
@@ -225,6 +228,7 @@ export interface ClientToServerEvents {
   "game:use-ability": (abilityName: string) => void;
   "game:stay": () => void;
   "game:rejoin": (rejoinToken: string) => void;
+  "game:surrender": () => void;
   "roll-start": () => void;
   "join-room": (data: { room_code: string; username: string; rejoin_token?: string }) => void;
   "select-role": (data: { role: RoleId }) => void;
