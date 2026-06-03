@@ -17,6 +17,7 @@ import type {
   QuestInstance,
   QuestReward,
   RegionActionId,
+  PlayerQuestState,
 } from "@/types/game";
 import { ROLES, ITEMS } from "@/data/game-rules";
 import regionsData from "@/data/regions.json";
@@ -295,6 +296,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         setCurrentPlayer((prev) => {
           if (!prev) return prev;
           const updated = state.players.find((p) => p.id === prev.id);
+          if (updated) {
+            // Set or clear old lady prompt based on whether the player is in her region
+            if (state.old_lady_region && updated.region_id === state.old_lady_region) {
+              setOldLadyPrompt("The Traveling Old Lady is here. Speak or ignore.");
+            } else {
+              setOldLadyPrompt(null);
+            }
+          }
           return updated ?? prev;
         });
       }),
@@ -413,11 +422,18 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         const itemName = ITEMS[data.item_id]?.name || data.item_id;
         toast(`Lost ${itemName}!`, { icon: "💢", style: { ...toastStyle, color: "#ef4444" } });
       }),
+      on("game:toxic-narrative" as any, (data: { player_id: string; narrative: string }) => {
+        toxicNarrativeRef.current = true;
+        setTimeout(() => { toxicNarrativeRef.current = false; }, 2000);
+        if (data.player_id === currentPlayerIdRef.current) {
+          toast(data.narrative, { icon: "☠️", style: { ...toastStyle, color: "#ef4444" }, duration: 4000 });
+        }
+      }),
       on("game:hp-updated", (data) => {
         setCurrentPlayer((prev) => {
           if (!prev || prev.id !== data.player_id) return prev;
           const diff = data.hp - prev.hp;
-          if (diff < 0) {
+          if (diff < 0 && !toxicNarrativeRef.current) {
             toast(`${diff} HP`, { icon: "💔", style: { ...toastStyle, color: "#ef4444" }, duration: 3000 });
           } else if (diff > 0) {
             toast(`+${diff} HP`, { icon: "💚", style: { ...toastStyle, color: "#22c55e" }, duration: 3000 });
@@ -435,6 +451,15 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
             toast(`+${diff} AP`, { icon: "✨", style: { ...toastStyle, color: "#38bdf8" }, duration: 2500 });
           }
           return { ...prev, ap: data.ap };
+        });
+        setGameState((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            players: prev.players.map((p) =>
+              p.id === data.player_id ? { ...p, ap: data.ap } : p
+            ),
+          };
         });
       }),
       on("game:quest-offered" as any, (data: { quest: QuestInstance; reward: QuestReward }) => {
@@ -897,6 +922,38 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }
     }
 
+    // Draw quest markers on active quest target regions
+    if (gameState && currentPlayer?.quest_states) {
+      const allQuests = (gameState as any).world?.quests ?? [];
+      const activeQuestIds = new Set(
+        currentPlayer.quest_states.filter((s) => s.status === "accepted").map((s) => s.quest_id)
+      );
+      const questTargetRegions = new Set<string>();
+      for (const q of allQuests) {
+        if (!activeQuestIds.has(q.id)) continue;
+        const state = currentPlayer.quest_states.find((s) => s.quest_id === q.id);
+        if (!state || state.status !== "accepted") continue;
+        if (state.stage === 1) questTargetRegions.add(q.clue_region_id);
+        else if (state.stage === 2) questTargetRegions.add(q.final_region_id);
+      }
+      for (const regionId of questTargetRegions) {
+        const region = regions.find((r) => r.id === regionId);
+        if (!region) continue;
+        const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
+        const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
+        ctx.save();
+        ctx.translate(cx + 14, cy - 18);
+        ctx.fillStyle = "#fbbf24";
+        ctx.shadowColor = "rgba(251,191,36,0.8)";
+        ctx.shadowBlur = 6;
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("📜", 0, 0);
+        ctx.shadowBlur = 0;
+        ctx.restore();
+      }
+    }
+
     // Draw player tokens
     if (gameState) {
       gameState.players.forEach((player) => {
@@ -948,6 +1005,33 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   useEffect(() => {
     drawMap();
   }, [drawMap]);
+
+  // Toast when the player enters a quest-relevant region
+  const prevRegionRef = useRef<string | null>(null);
+  const toxicNarrativeRef = useRef(false);
+  const currentPlayerIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    currentPlayerIdRef.current = currentPlayer?.id ?? null;
+  }, [currentPlayer?.id]);
+  useEffect(() => {
+    if (!currentPlayer || !gameState) return;
+    const regionId = currentPlayer.region_id;
+    if (!regionId || regionId === prevRegionRef.current) return;
+    prevRegionRef.current = regionId;
+    const allQuests = (gameState as any).world?.quests ?? [];
+    for (const state of currentPlayer.quest_states ?? []) {
+      if (state.status !== "accepted") continue;
+      const quest = allQuests.find((q: QuestInstance) => q.id === state.quest_id);
+      if (!quest) continue;
+      const targetId = state.stage === 1 ? quest.clue_region_id : state.stage === 2 ? quest.final_region_id : null;
+      if (targetId === regionId) {
+        const regionName = (regionsData.regions as any[]).find((r) => r.id === regionId)?.name ?? "this region";
+        const action = (regionsData.regions as any[]).find((r) => r.id === regionId)?.type === "forest" ? "Search" : "Investigate";
+        toast(`📜 ${quest.title} — ${action} here to ${state.stage === 1 ? "find the clue" : "complete the quest"}!`, { icon: "", style: { ...toastStyle, color: "#fbbf24" }, duration: 5000 });
+        break;
+      }
+    }
+  }, [currentPlayer?.region_id]);
 
   // Celebratory confetti shower on victory.
   useEffect(() => {
@@ -1335,6 +1419,32 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   {action.label} <span className="text-xs text-zinc-500">1 AP</span>
                 </button>
               ))}
+              {currentPlayer && currentPlayer.quest_states && (() => {
+                const regionId = currentPlayer.region_id;
+                if (!regionId) return null;
+                const allQuests = (gameState as any)?.world?.quests ?? [];
+                for (const state of currentPlayer.quest_states) {
+                  if (state.status !== "accepted") continue;
+                  const quest = allQuests.find((q: QuestInstance) => q.id === state.quest_id);
+                  if (!quest) continue;
+                  const isTarget = (state.stage === 1 && quest.clue_region_id === regionId) ||
+                    (state.stage === 2 && quest.final_region_id === regionId);
+                  if (!isTarget) continue;
+                  const regionType = (regionsData.regions as any[]).find((r) => r.id === regionId)?.type ?? "forest";
+                  const label = regionType === "forest" ? "Search" : "Investigate";
+                  return (
+                    <button
+                      key={`quest-${quest.id}`}
+                      onClick={() => handleRegionAction(state.stage === 1 ? "search" : "investigate")}
+                      disabled={!isMyTurn}
+                      className="w-full py-2 px-4 bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 rounded text-amber-200 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      📜 {label} for {quest.title} <span className="text-xs text-zinc-500">1 AP</span>
+                    </button>
+                  );
+                }
+                return null;
+              })()}
               {oldLadyPrompt && (
                 <button
                   onClick={handleOldLadySpeak}
@@ -1412,26 +1522,144 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           </div>
         )}
 
+        {/* Quest Log */}
+        {currentPlayer && gameState && (() => {
+          const allQuests = (gameState as any)?.world?.quests ?? [];
+          if (allQuests.length === 0) return null;
+          const myStates = currentPlayer.quest_states ?? [];
+          function getRegionName(id: string) {
+            return (regionsData.regions as any[]).find((r) => r.id === id)?.name ?? `Region ${id}`;
+          }
+          function compassHint(regionId: string) {
+            const region = (regionsData.regions as any[]).find((r: any) => r.id === regionId);
+            if (!region) return "";
+            const c = region.center;
+            const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
+            const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
+            const dir = `${ns}${ns && ew ? "-" : ""}${ew}` || "central";
+            return dir;
+          }
+          return (
+            <div className="bg-zinc-800/50 rounded-lg p-4">
+              <h3 className="font-semibold mb-2">📜 Quests</h3>
+              <div className="space-y-3">
+                {allQuests.map((quest: QuestInstance) => {
+                  const state = myStates.find((s) => s.quest_id === quest.id);
+                  const isAccepted = state?.status === "accepted";
+                  const isComplete = state?.status === "completed";
+                  const isRejected = state?.status === "rejected";
+                  const stage = state?.stage ?? 0;
+                  const hasClue = state?.clue_received ?? false;
+                  return (
+                    <div key={quest.id} className={`rounded border p-3 ${
+                      isComplete ? "border-emerald-800/40 bg-emerald-950/20"
+                      : isAccepted ? "border-amber-800/40 bg-amber-950/20"
+                      : "border-zinc-700/30 bg-zinc-900/30 opacity-60"
+                    }`}>
+                      <div className="flex items-center justify-between">
+                        <span className={`text-sm font-medium ${
+                          isComplete ? "text-emerald-300" : isAccepted ? "text-amber-200" : "text-zinc-400"
+                        }`}>{quest.title}</span>
+                        {isComplete ? (
+                          <span className="text-[10px] text-emerald-500">✓ Done</span>
+                        ) : isAccepted ? (
+                          <span className="text-[10px] text-zinc-500">Stage {stage}/2</span>
+                        ) : isRejected ? (
+                          <span className="text-[10px] text-zinc-600">Rejected</span>
+                        ) : (
+                          <span className="text-[10px] text-zinc-600">Undiscovered</span>
+                        )}
+                      </div>
+                      {!isRejected && !isComplete && (
+                        <p className="text-xs text-zinc-500 italic mt-1">"{quest.giver_text}"</p>
+                      )}
+                      {isAccepted && (
+                        <div className="mt-2 space-y-1">
+                          {stage === 1 && !hasClue && (
+                            <>
+                              <p className="text-xs text-zinc-400">Objective: <span className="text-amber-200/80">{quest.hidden_objective}</span></p>
+                              <p className="text-xs text-zinc-400">Go to <span className="text-amber-300/80">{getRegionName(quest.clue_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.clue_region_id)})</span> — Search for clues</p>
+                            </>
+                          )}
+                          {stage === 1 && hasClue && (
+                            <>
+                              <p className="text-xs text-zinc-400">Clue found: <span className="text-amber-200/80">{quest.clue_text}</span></p>
+                              <p className="text-xs text-zinc-400">Go to <span className="text-amber-300/80">{getRegionName(quest.final_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.final_region_id)})</span> — Search to complete</p>
+                            </>
+                          )}
+                          {stage >= 2 && !isComplete && (
+                            <>
+                              <p className="text-xs text-zinc-400">Clue: <span className="text-amber-200/80">{quest.clue_text}</span></p>
+                              <p className="text-xs text-zinc-400">Final location: <span className="text-amber-300/80">{getRegionName(quest.final_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.final_region_id)})</span> — Search to complete</p>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {isComplete && (
+                        <p className="text-xs text-emerald-400/60 mt-1">{quest.final_text}</p>
+                      )}
+                      {!state && (
+                        <p className="text-xs text-zinc-500 mt-1">Visit the quest giver to begin this quest.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
         {questOffer && (
           <div className="bg-amber-950/40 rounded-lg border border-amber-700/50 p-4">
             <h3 className="font-semibold text-amber-200">Quest: {questOffer.quest.title}</h3>
-            <p className="mt-1 text-sm text-zinc-300">“A local needs help. Do you accept?”</p>
+            <p className="mt-1 text-sm text-zinc-300 italic">"{questOffer.quest.giver_text}"</p>
             <p className="mt-2 text-xs uppercase tracking-wider text-zinc-500">Reward</p>
             <p className="text-sm text-amber-300">{questOffer.reward.label}</p>
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
-                className="flex-1 rounded bg-emerald-600/30 px-3 py-2 text-sm text-emerald-200 hover:bg-emerald-600/50"
-              >
-                Accept
-              </button>
-              <button
-                onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
-                className="flex-1 rounded bg-red-600/25 px-3 py-2 text-sm text-red-200 hover:bg-red-600/40"
-              >
-                Reject
-              </button>
-            </div>
+            {localMode && gameState ? (
+              <div className="mt-3 space-y-2">
+                {gameState.players.filter((p) => p.hp > 0).map((p) => {
+                  const hasAnswered = p.quest_states?.some((s) => s.quest_id === questOffer.quest.id);
+                  return (
+                    <div key={p.id} className="flex items-center gap-2">
+                      <span className="text-xs text-zinc-400 w-20 truncate">{p.username}</span>
+                      {hasAnswered ? (
+                        <span className="text-xs text-zinc-600">answered</span>
+                      ) : (
+                        <div className="flex gap-1 flex-1">
+                          <button
+                            onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
+                            className="flex-1 rounded bg-emerald-600/30 px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-600/50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
+                            className="flex-1 rounded bg-red-600/25 px-2 py-1 text-xs text-red-200 hover:bg-red-600/40"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
+                  className="flex-1 rounded bg-emerald-600/30 px-3 py-2 text-sm text-emerald-200 hover:bg-emerald-600/50"
+                >
+                  Accept
+                </button>
+                <button
+                  onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
+                  className="flex-1 rounded bg-red-600/25 px-3 py-2 text-sm text-red-200 hover:bg-red-600/40"
+                >
+                  Reject
+                </button>
+              </div>
+            )}
           </div>
         )}
 

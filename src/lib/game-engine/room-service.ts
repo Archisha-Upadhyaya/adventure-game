@@ -576,6 +576,8 @@ export async function getRoomState(roomId: string): Promise<GameStateSnapshot> {
     players: safePlayers,
     events,
     boss_region: world?.boss_region ?? null,
+    treasure_region: world?.treasure_region ?? null,
+    old_lady_region: world?.old_lady_region ?? null,
   };
 }
 

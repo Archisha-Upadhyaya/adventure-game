@@ -1,7 +1,7 @@
 import type { ItemId, Player, PlayerQuestState, QuestInstance, QuestReward } from "@/types/game";
 import { MAX_HP } from "@/types/game";
 import { ITEMS, MAX_INVENTORY_SIZE } from "@/data/game-rules";
-import { addRoomEvent, getPlayer, getWorldEntity, updatePlayer } from "./room-service";
+import { addRoomEvent, getPlayer, getRoomPlayers, getWorldEntity, updatePlayer } from "./room-service";
 
 function questState(player: Player, questId: string): PlayerQuestState | null {
   return (player.quest_states ?? []).find((state) => state.quest_id === questId) ?? null;
@@ -21,8 +21,17 @@ export async function getQuestOfferForRegion(playerId: string, regionId: string)
   const world = await getWorldEntity(player.room_id);
   const quest = (world?.quests ?? []).find((candidate) => candidate.giver_region_id === regionId);
   if (!quest) return null;
-  const state = questState(player, quest.id);
-  return state ? null : quest;
+  // If this player already interacted with this quest, don't re-offer
+  const myState = questState(player, quest.id);
+  if (myState) return null;
+  // If any other player in the room already accepted/completed it, don't offer
+  const teammates = await getRoomPlayers(player.room_id);
+  const anyoneHasIt = teammates.some((t) => {
+    const s = questState(t, quest.id);
+    return s && (s.status === "accepted" || s.status === "completed");
+  });
+  if (anyoneHasIt) return null;
+  return quest;
 }
 
 export async function acceptQuest(playerId: string, questId: string): Promise<PlayerQuestState> {
@@ -111,16 +120,16 @@ export async function progressQuestSearch(
     if (state.stage === 1 && regionId === quest.clue_region_id) {
       const next = { ...state, stage: 2 as const, clue_received: true };
       await updatePlayer(playerId, { quest_states: upsertQuestState(player, next) });
-      await addRoomEvent(player.room_id, playerId, "QUEST_CLUE", `${player.username} found a clue for ${quest.title}`, null);
-      return { state: next, quest, message: quest.template_id ? `Clue found: ${quest.title}` : "Clue found" };
+      await addRoomEvent(player.room_id, playerId, "QUEST_CLUE", `${player.username} found a clue for ${quest.title}`, quest.clue_text);
+      return { state: next, quest, message: quest.clue_text || `Clue found: ${quest.title}` };
     }
     if (state.stage === 2 && regionId === quest.final_region_id) {
       const rewardMessage = await applyReward(player, quest.reward);
       const fresh = (await getPlayer(playerId)) ?? player;
       const next = { ...state, status: "completed" as const, stage: 3 as const, reward_claimed: true };
       await updatePlayer(playerId, { quest_states: upsertQuestState(fresh, next) });
-      await addRoomEvent(player.room_id, playerId, "QUEST_COMPLETE", `${player.username} completed ${quest.title}`, rewardMessage);
-      return { state: next, quest, message: `${quest.title} complete. Reward: ${rewardMessage}` };
+      await addRoomEvent(player.room_id, playerId, "QUEST_COMPLETE", `${player.username} completed ${quest.title}`, `${quest.final_text} — Reward: ${rewardMessage}`);
+      return { state: next, quest, message: `${quest.final_text} — Reward: ${rewardMessage}` };
     }
   }
 

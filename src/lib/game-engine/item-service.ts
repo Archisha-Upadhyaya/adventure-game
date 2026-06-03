@@ -113,6 +113,12 @@ export async function loseRandomItem(
     const newInventory = player.inventory.filter((id) => id !== 'ancient_shield');
     await updatePlayer(playerId, { inventory: newInventory });
 
+    // Reset shield in hidden_items so it can be found again
+    const updatedItems = worldEntity.hidden_items.map((item) =>
+      item.item_id === 'ancient_shield' ? { ...item, collected: false } : item
+    );
+    await updateWorldEntity(player.room_id, { hidden_items: updatedItems });
+
     await addRoomEvent(
       player.room_id,
       playerId,
@@ -129,6 +135,12 @@ export async function loseRandomItem(
   const newInventory = player.inventory.filter((_, i) => i !== randomIndex);
 
   await updatePlayer(playerId, { inventory: newInventory });
+
+  // Reset item in hidden_items so it can be found again by another player
+  const updatedItems = worldEntity.hidden_items.map((item) =>
+    item.item_id === lostItemId ? { ...item, collected: false } : item
+  );
+  await updateWorldEntity(player.room_id, { hidden_items: updatedItems });
 
   const itemDef = ITEMS[lostItemId];
   const itemName = itemDef?.name ?? lostItemId;

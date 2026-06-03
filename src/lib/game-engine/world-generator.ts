@@ -266,6 +266,10 @@ function generateQuests(): QuestInstance[] {
       clue_region_id: picked[1].id,
       final_region_id: picked[2].id,
       reward: QUEST_REWARDS[index % QUEST_REWARDS.length],
+      giver_text: template.giverText,
+      hidden_objective: template.hiddenObjective,
+      clue_text: template.clueText,
+      final_text: template.finalText,
     };
   });
 }

@@ -418,12 +418,16 @@ export function setupSocketHandlers(io: Server) {
         }
 
         if (result.toxic_effect?.damage) {
+          io.to(info.roomId).emit("game:toxic-narrative", {
+            player_id: info.playerId,
+            narrative: result.toxic_effect.narrative,
+          });
           io.to(info.roomId).emit("game:event", {
             id: `toxic-${Date.now()}`,
             room_id: info.roomId,
             player_id: info.playerId,
             action_type: "TOXIC",
-            action: `Lost ${result.toxic_effect.damage} HP to a toxic region`,
+            action: result.toxic_effect.narrative,
             effect: null,
             created_at: new Date().toISOString(),
           });
@@ -670,6 +674,10 @@ export function setupSocketHandlers(io: Server) {
               const lastUsed = getTeleportLastUsedRound(info.roomId, info.playerId);
               if (lastUsed > 0 && currentRound - lastUsed < 3) {
                 socket.emit("game:error", { message: `Teleport on cooldown — available in ${3 - (currentRound - lastUsed)} round(s)` });
+                break;
+              }
+              if ((player.ap ?? 0) < 2) {
+                socket.emit("game:error", { message: `Teleport costs 2 AP — you have ${player.ap ?? 0}` });
                 break;
               }
               await chargeAbilityAp();

@@ -83,6 +83,10 @@ export interface QuestInstance {
   clue_region_id: string;
   final_region_id: string;
   reward: QuestReward;
+  giver_text: string;
+  hidden_objective: string;
+  clue_text: string;
+  final_text: string;
 }
 
 export interface PlayerQuestState {
@@ -239,6 +243,7 @@ export interface ToxicEffectResult {
   damage: number;
   item_lost: string | null;
   no_healing: boolean;
+  narrative: string;
 }
 
 export interface MovementResult {
@@ -264,6 +269,8 @@ export interface GameStateSnapshot {
   players: Player[];
   events: RoomEvent[];
   boss_region: string | null;
+  treasure_region: string | null;
+  old_lady_region: string | null;
 }
 
 // Socket event types

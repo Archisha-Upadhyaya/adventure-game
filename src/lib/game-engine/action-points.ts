@@ -22,7 +22,7 @@ export async function spendAp(playerId: string, cost = ACTION_COST): Promise<{ a
   if (player.hp <= 0) throw new Error("Player is dead");
 
   const maxAp = getMaxAp(player);
-  if ((player.ap ?? 0) < cost) throw new Error(`Not enough AP (need ${cost})`);
+  if ((player.ap ?? 0) < cost) throw new Error(`Not enough AP — you have ${player.ap ?? 0}, need ${cost}`);
 
   const ap = Math.max(0, (player.ap ?? 0) - cost);
   await updatePlayer(playerId, { ap });

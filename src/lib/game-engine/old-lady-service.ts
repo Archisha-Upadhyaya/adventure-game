@@ -67,6 +67,47 @@ export async function speakToOldLady(playerId: string): Promise<string> {
   await spendAp(playerId, 1);
   setOldLadyHintRound(player.room_id, playerId, round);
 
+  // If player has an active quest, give a quest-specific directional clue
+  const activeQuests = (player.quest_states ?? []).filter((s) => s.status === "accepted");
+  if (activeQuests.length > 0) {
+    const questState = activeQuests[Math.floor(Math.random() * activeQuests.length)];
+    const quest = (world.quests ?? []).find((q) => q.id === questState.quest_id);
+    if (quest) {
+      const targetRegionId = questState.stage === 1 ? quest.clue_region_id : quest.final_region_id;
+      const targetName = getRegionName(targetRegionId);
+      const dir = compassDirection(targetRegionId);
+      const questClues: Record<string, string[]> = {
+        "missing-daughter": [
+          `The old woman leans close. "I saw them take her toward the ${dir}... near ${targetName}. Be careful, child."`,
+          `"They took her away, toward the ${dir}. I hear cries from ${targetName} at night."`,
+        ],
+        "missing-scout": [
+          `"Our scout was last seen ${dir}. Look near ${targetName} — if she lives, she'll leave a sign."`,
+          `The old woman squints ${dir}. "${targetName}... I saw smoke there. Scout's fire, perhaps."`,
+        ],
+        "lost-relic": [
+          `"The relic's trail leads ${dir}. ${targetName} glows at night — the relic calls to you."`,
+          `"Thieves took it ${dir}. You'll find them near ${targetName} if you're swift."`,
+        ],
+        "goblin-camp": [
+          `"Goblins. Always ${dir}. Their stench reaches even here. Find them near ${targetName}."`,
+          `"The raids come from the ${dir}. ${targetName} reeks of their campfires."`,
+        ],
+        "haunted-shrine": [
+          `"The lights drift ${dir}. They circle ${targetName} every night at dusk."`,
+          `"Something stirs ${dir}, near ${targetName}. The spirits are restless."`,
+        ],
+      };
+      const clues = questClues[quest.template_id];
+      const message = clues
+        ? clues[Math.floor(Math.random() * clues.length)]
+        : `The old woman whispers: what you seek lies ${dir}, near ${targetName}.`;
+      await addRoomEvent(player.room_id, playerId, "OLD_LADY_HINT", message, null);
+      return message;
+    }
+  }
+
+  // Fallback: existing behavior (toxic region / boss / treasure hints)
   let message: string;
   if (Math.random() < 0.05) {
     const kind = Math.random() < 0.5 ? "boss" : "treasure";
