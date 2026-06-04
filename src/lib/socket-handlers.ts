@@ -433,6 +433,13 @@ export function setupSocketHandlers(io: Server) {
           });
         }
 
+        if (result.healing_effect?.healed) {
+          io.to(info.roomId).emit("game:heal-narrative", {
+            player_id: info.playerId,
+            narrative: result.healing_effect.narrative,
+          });
+        }
+
         if (result.boss_discovered) {
           io.to(info.roomId).emit("game:boss-discovered", {
             region_id: data.target_region_id,
@@ -887,6 +894,14 @@ export function setupSocketHandlers(io: Server) {
         if (player) io.to(info.roomId).emit("game:ap-updated", { player_id: info.playerId, ap: player.ap ?? 0, max_ap: getMaxAp(player) });
         io.to(info.roomId).emit("game:region-action", { player_id: info.playerId, action: result.action, message: result.message });
         if (result.item_found) io.to(info.roomId).emit("game:item-found", { player_id: info.playerId, item_id: result.item_found as any });
+        if (result.quest_completed) {
+          io.to(info.roomId).emit("game:quest-completed" as any, {
+            player_id: info.playerId,
+            quest_title: result.quest_completed.title,
+            final_text: result.quest_completed.final_text,
+            reward_label: result.quest_completed.reward_label,
+          });
+        }
         const freshState = await getRoomState(info.roomId);
         io.to(info.roomId).emit("game:state", freshState);
         await advanceIfOutOfAp(io, info, freshState);

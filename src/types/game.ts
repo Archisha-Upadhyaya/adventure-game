@@ -237,6 +237,7 @@ export interface BossCombatResult {
 export interface HealingEffectResult {
   healed: number;
   hp_after: number;
+  narrative: string;
 }
 
 export interface ToxicEffectResult {
@@ -271,6 +272,7 @@ export interface GameStateSnapshot {
   boss_region: string | null;
   treasure_region: string | null;
   old_lady_region: string | null;
+  quests: QuestInstance[];
 }
 
 // Socket event types

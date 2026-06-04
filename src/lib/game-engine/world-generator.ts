@@ -50,6 +50,24 @@ function getRegionCenter(regionId: string): { x: number; y: number } {
   };
 }
 
+const TERRAIN_NAMES: Record<string, string> = {
+  forest: "forest", frozen: "frozen wastes", volcano: "volcanic lands",
+  mountains: "mountains", plateau: "high ground", swamp: "boglands",
+  desert: "deserts", beach: "coastal lands", hilly: "hills",
+  shrine: "ancient site", village: "settlement",
+};
+
+function vagueHint(regionId: string): string {
+  const region = regions.find((r) => r.id === regionId);
+  if (!region) return "somewhere";
+  const c = getRegionCenter(regionId);
+  const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
+  const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
+  const dir = `${ns}${ns && ew ? "-" : ""}${ew}` || "central";
+  const terrain = TERRAIN_NAMES[region.type] ?? "wilds";
+  return `${dir} ${terrain}`;
+}
+
 // Boss themes based on region type
 const BOSS_THEMES: Record<string, { names: string[]; adjectives: string[]; creatures: string[]; lore: string[] }> = {
   volcano: {
@@ -247,28 +265,85 @@ function generateWorldLore(bossName: string, bossRegionName: string): string {
 }
 
 function generateQuests(): QuestInstance[] {
-  const usedTriples = new Set<string>();
+  const pool = shuffle([...regions]);
+  let poolIdx = 0;
+  // At most 1 local-trouble quest (giver = final)
+  const localTroubleIndex = Math.random() < 0.4 ? Math.floor(Math.random() * QUEST_TEMPLATES.length) : -1;
+
   return QUEST_TEMPLATES.map((template, index) => {
-    let picked = shuffle(regions).slice(0, 3);
-    let key = picked.map((r) => r.id).join(":");
-    while (usedTriples.has(key)) {
-      picked = shuffle(regions).slice(0, 3);
-      key = picked.map((r) => r.id).join(":");
+    const sameRegion = index === localTroubleIndex;
+
+    let giverId: string, clueId: string, finalId: string;
+
+    if (sameRegion) {
+      giverId = pool[poolIdx++].id;
+      clueId = pool[poolIdx++].id;
+      finalId = giverId;
+    } else {
+      giverId = pool[poolIdx++].id;
+      clueId = pool[poolIdx++].id;
+      finalId = pool[poolIdx++].id;
     }
-    usedTriples.add(key);
+
+    const vague = vagueHint(finalId);
+
+    // Directional clue texts that reference the vague final location
+    const directionalClues: Record<string, string[]> = {
+      "missing-daughter": [
+        `The footprints and torn ribbon point ${vague}. She went that way.`,
+        `A villager saw her heading ${vague}. The trail is fresh.`,
+        `Her tracks lead ${vague}. She must have wandered in that direction.`,
+      ],
+      "missing-scout": [
+        `The signal flag is planted facing ${vague}. That's where she went.`,
+        `Scorch marks and boot prints lead ${vague}. The scout retreated that way.`,
+        `A dying campfire and a note — she was heading ${vague}.`,
+      ],
+      "lost-relic": [
+        `Relic dust on the ground trails ${vague}. The thieves carried it that way.`,
+        `Broken cart tracks head ${vague}, heavy with stolen goods.`,
+        `A witness saw masked figures running ${vague} with a glowing bundle.`,
+      ],
+      "goblin-camp": [
+        `Crude boot prints and gnawed bones lead ${vague}. The camp is that way.`,
+        `Goblin arrows are embedded in a signpost pointing ${vague}.`,
+        `Smoke rises ${vague}. That's where they're holed up.`,
+      ],
+      "haunted-shrine": [
+        `The lights drift ${vague}, leaving a trail of faint luminescence.`,
+        `Stone etchings mark a path ${vague}. The source of the haunting lies there.`,
+        `Cold spots on the ground form a trail ${vague}.`,
+      ],
+    };
+
+    const localTroubleClues: Record<string, string> = {
+      "missing-daughter": "A traveler here says your daughter came by to play, but headed back home ages ago.",
+      "missing-scout": "A villager says the scout rested here but returned to base the same day.",
+      "lost-relic": "A merchant says thieves showed the relic here, then doubled back to where they came from.",
+      "goblin-camp": "A hunter says the goblins set up camp nearby but pulled back to their stronghold.",
+      "haunted-shrine": "A hermit says the lights passed through, but their source is back where you started.",
+    };
+
+    let clueText: string;
+    if (sameRegion) {
+      clueText = localTroubleClues[template.id] ?? template.clueText;
+    } else {
+      const options = directionalClues[template.id] ?? [template.clueText];
+      clueText = pick(options);
+    }
 
     return {
       id: `${template.id}-${index + 1}`,
       template_id: template.id,
       type: template.type,
       title: template.title,
-      giver_region_id: picked[0].id,
-      clue_region_id: picked[1].id,
-      final_region_id: picked[2].id,
+      giver_region_id: giverId,
+      clue_region_id: clueId,
+      final_region_id: finalId,
       reward: QUEST_REWARDS[index % QUEST_REWARDS.length],
       giver_text: template.giverText,
       hidden_objective: template.hiddenObjective,
-      clue_text: template.clueText,
+      clue_text: clueText,
       final_text: template.finalText,
     };
   });

@@ -152,6 +152,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     | null
   >(null);
   const [questOffer, setQuestOffer] = useState<{ quest: QuestInstance; reward: QuestReward } | null>(null);
+  const [showQuestLog, setShowQuestLog] = useState(false);
   const [oldLadyPrompt, setOldLadyPrompt] = useState<string | null>(null);
   // Intro cinematic phases: "pending" (clouds cover the map, pre-start),
   // "playing" (narrator delivers the opening, clouds still up), "done" (parted/gone).
@@ -429,13 +430,20 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           toast(data.narrative, { icon: "☠️", style: { ...toastStyle, color: "#ef4444" }, duration: 4000 });
         }
       }),
+      on("game:heal-narrative" as any, (data: { player_id: string; narrative: string }) => {
+        healNarrativeRef.current = true;
+        setTimeout(() => { healNarrativeRef.current = false; }, 2000);
+        if (data.player_id === currentPlayerIdRef.current) {
+          toast(data.narrative, { icon: "💚", style: { ...toastStyle, color: "#22c55e" }, duration: 4000 });
+        }
+      }),
       on("game:hp-updated", (data) => {
         setCurrentPlayer((prev) => {
           if (!prev || prev.id !== data.player_id) return prev;
           const diff = data.hp - prev.hp;
           if (diff < 0 && !toxicNarrativeRef.current) {
             toast(`${diff} HP`, { icon: "💔", style: { ...toastStyle, color: "#ef4444" }, duration: 3000 });
-          } else if (diff > 0) {
+          } else if (diff > 0 && !healNarrativeRef.current) {
             toast(`+${diff} HP`, { icon: "💚", style: { ...toastStyle, color: "#22c55e" }, duration: 3000 });
           }
           return { ...prev, hp: data.hp };
@@ -472,6 +480,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }),
       on("game:region-action" as any, (data: { message: string }) => {
         toast(data.message, { icon: "🧭", style: { ...toastStyle, color: "#93c5fd" }, duration: 5000 });
+      }),
+      on("game:quest-completed" as any, (data: { player_id: string; quest_title: string; final_text: string; reward_label: string }) => {
+        if (data.player_id === currentPlayerIdRef.current) {
+          toast(`🎉 ${data.quest_title} — ${data.final_text}`, { icon: "", style: { ...toastStyle, color: "#fbbf24" }, duration: 6000 });
+          setTimeout(() => {
+            toast(`🎁 Reward: ${data.reward_label}`, { icon: "", style: { ...toastStyle, color: "#a78bfa" }, duration: 5000 });
+          }, 800);
+        }
       }),
       on("game:old-lady" as any, (data: { message: string }) => {
         setOldLadyPrompt(data.message);
@@ -924,7 +940,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
     // Draw quest markers on active quest target regions
     if (gameState && currentPlayer?.quest_states) {
-      const allQuests = (gameState as any).world?.quests ?? [];
+      const allQuests = gameState.quests ?? [];
       const activeQuestIds = new Set(
         currentPlayer.quest_states.filter((s) => s.status === "accepted").map((s) => s.quest_id)
       );
@@ -934,7 +950,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         const state = currentPlayer.quest_states.find((s) => s.quest_id === q.id);
         if (!state || state.status !== "accepted") continue;
         if (state.stage === 1) questTargetRegions.add(q.clue_region_id);
-        else if (state.stage === 2) questTargetRegions.add(q.final_region_id);
       }
       for (const regionId of questTargetRegions) {
         const region = regions.find((r) => r.id === regionId);
@@ -1009,6 +1024,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   // Toast when the player enters a quest-relevant region
   const prevRegionRef = useRef<string | null>(null);
   const toxicNarrativeRef = useRef(false);
+  const healNarrativeRef = useRef(false);
   const currentPlayerIdRef = useRef<string | null>(null);
   useEffect(() => {
     currentPlayerIdRef.current = currentPlayer?.id ?? null;
@@ -1018,7 +1034,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     const regionId = currentPlayer.region_id;
     if (!regionId || regionId === prevRegionRef.current) return;
     prevRegionRef.current = regionId;
-    const allQuests = (gameState as any).world?.quests ?? [];
+    const allQuests = gameState.quests ?? [];
     for (const state of currentPlayer.quest_states ?? []) {
       if (state.status !== "accepted") continue;
       const quest = allQuests.find((q: QuestInstance) => q.id === state.quest_id);
@@ -1422,24 +1438,21 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
               {currentPlayer && currentPlayer.quest_states && (() => {
                 const regionId = currentPlayer.region_id;
                 if (!regionId) return null;
-                const allQuests = (gameState as any)?.world?.quests ?? [];
+                const allQuests = gameState.quests ?? [];
                 for (const state of currentPlayer.quest_states) {
                   if (state.status !== "accepted") continue;
+                  if (state.stage !== 1) continue;
                   const quest = allQuests.find((q: QuestInstance) => q.id === state.quest_id);
                   if (!quest) continue;
-                  const isTarget = (state.stage === 1 && quest.clue_region_id === regionId) ||
-                    (state.stage === 2 && quest.final_region_id === regionId);
-                  if (!isTarget) continue;
-                  const regionType = (regionsData.regions as any[]).find((r) => r.id === regionId)?.type ?? "forest";
-                  const label = regionType === "forest" ? "Search" : "Investigate";
+                  if (quest.clue_region_id !== regionId) continue;
                   return (
                     <button
                       key={`quest-${quest.id}`}
-                      onClick={() => handleRegionAction(state.stage === 1 ? "search" : "investigate")}
+                      onClick={() => handleRegionAction("search")}
                       disabled={!isMyTurn}
                       className="w-full py-2 px-4 bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 rounded text-amber-200 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      📜 {label} for {quest.title} <span className="text-xs text-zinc-500">1 AP</span>
+                      📜 Search for {quest.title} <span className="text-xs text-zinc-500">1 AP</span>
                     </button>
                   );
                 }
@@ -1522,145 +1535,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           </div>
         )}
 
-        {/* Quest Log */}
-        {currentPlayer && gameState && (() => {
-          const allQuests = (gameState as any)?.world?.quests ?? [];
-          if (allQuests.length === 0) return null;
-          const myStates = currentPlayer.quest_states ?? [];
-          function getRegionName(id: string) {
-            return (regionsData.regions as any[]).find((r) => r.id === id)?.name ?? `Region ${id}`;
-          }
-          function compassHint(regionId: string) {
-            const region = (regionsData.regions as any[]).find((r: any) => r.id === regionId);
-            if (!region) return "";
-            const c = region.center;
-            const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
-            const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
-            const dir = `${ns}${ns && ew ? "-" : ""}${ew}` || "central";
-            return dir;
-          }
-          return (
-            <div className="bg-zinc-800/50 rounded-lg p-4">
-              <h3 className="font-semibold mb-2">📜 Quests</h3>
-              <div className="space-y-3">
-                {allQuests.map((quest: QuestInstance) => {
-                  const state = myStates.find((s) => s.quest_id === quest.id);
-                  const isAccepted = state?.status === "accepted";
-                  const isComplete = state?.status === "completed";
-                  const isRejected = state?.status === "rejected";
-                  const stage = state?.stage ?? 0;
-                  const hasClue = state?.clue_received ?? false;
-                  return (
-                    <div key={quest.id} className={`rounded border p-3 ${
-                      isComplete ? "border-emerald-800/40 bg-emerald-950/20"
-                      : isAccepted ? "border-amber-800/40 bg-amber-950/20"
-                      : "border-zinc-700/30 bg-zinc-900/30 opacity-60"
-                    }`}>
-                      <div className="flex items-center justify-between">
-                        <span className={`text-sm font-medium ${
-                          isComplete ? "text-emerald-300" : isAccepted ? "text-amber-200" : "text-zinc-400"
-                        }`}>{quest.title}</span>
-                        {isComplete ? (
-                          <span className="text-[10px] text-emerald-500">✓ Done</span>
-                        ) : isAccepted ? (
-                          <span className="text-[10px] text-zinc-500">Stage {stage}/2</span>
-                        ) : isRejected ? (
-                          <span className="text-[10px] text-zinc-600">Rejected</span>
-                        ) : (
-                          <span className="text-[10px] text-zinc-600">Undiscovered</span>
-                        )}
-                      </div>
-                      {!isRejected && !isComplete && (
-                        <p className="text-xs text-zinc-500 italic mt-1">"{quest.giver_text}"</p>
-                      )}
-                      {isAccepted && (
-                        <div className="mt-2 space-y-1">
-                          {stage === 1 && !hasClue && (
-                            <>
-                              <p className="text-xs text-zinc-400">Objective: <span className="text-amber-200/80">{quest.hidden_objective}</span></p>
-                              <p className="text-xs text-zinc-400">Go to <span className="text-amber-300/80">{getRegionName(quest.clue_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.clue_region_id)})</span> — Search for clues</p>
-                            </>
-                          )}
-                          {stage === 1 && hasClue && (
-                            <>
-                              <p className="text-xs text-zinc-400">Clue found: <span className="text-amber-200/80">{quest.clue_text}</span></p>
-                              <p className="text-xs text-zinc-400">Go to <span className="text-amber-300/80">{getRegionName(quest.final_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.final_region_id)})</span> — Search to complete</p>
-                            </>
-                          )}
-                          {stage >= 2 && !isComplete && (
-                            <>
-                              <p className="text-xs text-zinc-400">Clue: <span className="text-amber-200/80">{quest.clue_text}</span></p>
-                              <p className="text-xs text-zinc-400">Final location: <span className="text-amber-300/80">{getRegionName(quest.final_region_id)}</span> <span className="text-zinc-500">({compassHint(quest.final_region_id)})</span> — Search to complete</p>
-                            </>
-                          )}
-                        </div>
-                      )}
-                      {isComplete && (
-                        <p className="text-xs text-emerald-400/60 mt-1">{quest.final_text}</p>
-                      )}
-                      {!state && (
-                        <p className="text-xs text-zinc-500 mt-1">Visit the quest giver to begin this quest.</p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
-
-        {questOffer && (
-          <div className="bg-amber-950/40 rounded-lg border border-amber-700/50 p-4">
-            <h3 className="font-semibold text-amber-200">Quest: {questOffer.quest.title}</h3>
-            <p className="mt-1 text-sm text-zinc-300 italic">"{questOffer.quest.giver_text}"</p>
-            <p className="mt-2 text-xs uppercase tracking-wider text-zinc-500">Reward</p>
-            <p className="text-sm text-amber-300">{questOffer.reward.label}</p>
-            {localMode && gameState ? (
-              <div className="mt-3 space-y-2">
-                {gameState.players.filter((p) => p.hp > 0).map((p) => {
-                  const hasAnswered = p.quest_states?.some((s) => s.quest_id === questOffer.quest.id);
-                  return (
-                    <div key={p.id} className="flex items-center gap-2">
-                      <span className="text-xs text-zinc-400 w-20 truncate">{p.username}</span>
-                      {hasAnswered ? (
-                        <span className="text-xs text-zinc-600">answered</span>
-                      ) : (
-                        <div className="flex gap-1 flex-1">
-                          <button
-                            onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
-                            className="flex-1 rounded bg-emerald-600/30 px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-600/50"
-                          >
-                            Accept
-                          </button>
-                          <button
-                            onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
-                            className="flex-1 rounded bg-red-600/25 px-2 py-1 text-xs text-red-200 hover:bg-red-600/40"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="mt-3 flex gap-2">
-                <button
-                  onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
-                  className="flex-1 rounded bg-emerald-600/30 px-3 py-2 text-sm text-emerald-200 hover:bg-emerald-600/50"
-                >
-                  Accept
-                </button>
-                <button
-                  onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
-                  className="flex-1 rounded bg-red-600/25 px-3 py-2 text-sm text-red-200 hover:bg-red-600/40"
-                >
-                  Reject
-                </button>
-              </div>
-            )}
-          </div>
+        {/* Quest Log Button */}
+        {currentPlayer && gameState && (gameState.quests?.length ?? 0) > 0 && (
+          <button
+            onClick={() => setShowQuestLog(true)}
+            className="w-full py-2 px-4 bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 rounded text-amber-200 text-sm font-medium transition-colors"
+          >
+            📜 Quest Log
+          </button>
         )}
 
         {/* Surrender — any living hero may give up, on or off their turn. Solo → the
@@ -1699,6 +1581,174 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           teleportActive={teleportActive}
           onTeleportToggle={(active) => setTeleportActive(active)}
         />
+      )}
+
+      {/* Quest Offer Modal */}
+      {questOffer && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-zinc-900/90 backdrop-blur-md border border-amber-700/50 rounded-xl p-6 max-w-md w-full mx-4">
+            <h2 className="text-2xl font-bold text-center text-amber-200 mb-2">📜 New Quest</h2>
+            <div className="text-center mb-4">
+              <p className="text-lg font-semibold text-amber-100">{questOffer.quest.title}</p>
+              <p className="mt-2 text-sm text-zinc-300 italic">"{questOffer.quest.giver_text}"</p>
+            </div>
+            <div className="bg-zinc-800/50 rounded-lg p-3 mb-4">
+              <p className="text-xs uppercase tracking-wider text-zinc-500 mb-1">Reward</p>
+              <p className="text-sm text-amber-300">{questOffer.reward.label}</p>
+            </div>
+            {localMode && gameState ? (
+              <div className="space-y-2 mb-4">
+                {gameState.players.filter((p) => p.hp > 0).map((p) => {
+                  const hasAnswered = p.quest_states?.some((s) => s.quest_id === questOffer.quest.id);
+                  return (
+                    <div key={p.id} className="flex items-center gap-2">
+                      <span className="text-xs text-zinc-400 w-24 truncate">{p.username}</span>
+                      {hasAnswered ? (
+                        <span className="text-xs text-zinc-600">✓ answered</span>
+                      ) : (
+                        <div className="flex gap-2 flex-1">
+                          <button
+                            onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
+                            className="flex-1 rounded bg-emerald-600/30 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-600/50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
+                            className="flex-1 rounded bg-red-600/25 px-3 py-1.5 text-xs text-red-200 hover:bg-red-600/40"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex gap-3">
+                <button
+                  onClick={() => emit("quest:accept" as any, { quest_id: questOffer.quest.id })}
+                  className="flex-1 rounded-lg bg-emerald-600/30 px-4 py-3 text-sm text-emerald-200 hover:bg-emerald-600/50 font-medium"
+                >
+                  ✓ Accept Quest
+                </button>
+                <button
+                  onClick={() => emit("quest:reject" as any, { quest_id: questOffer.quest.id })}
+                  className="flex-1 rounded-lg bg-red-600/25 px-4 py-3 text-sm text-red-200 hover:bg-red-600/40 font-medium"
+                >
+                  ✗ Reject
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Quest Log Modal */}
+      {showQuestLog && currentPlayer && gameState && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-zinc-900/80 backdrop-blur-md border border-zinc-700 rounded-xl p-6 max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto">
+            <h2 className="text-2xl font-bold text-center mb-4">📜 Quest Log</h2>
+            <div className="space-y-3">
+              {(gameState.quests ?? []).map((quest: QuestInstance) => {
+                const state = (currentPlayer.quest_states ?? []).find((s) => s.quest_id === quest.id);
+                const isAccepted = state?.status === "accepted";
+                const isComplete = state?.status === "completed";
+                const isRejected = state?.status === "rejected";
+                const stage = state?.stage ?? 0;
+                const hasClue = state?.clue_received ?? false;
+                function getRegionName(id: string) {
+                  return (regionsData.regions as any[]).find((r) => r.id === id)?.name ?? `Region ${id}`;
+                }
+                function compassHint(regionId: string) {
+                  const region = (regionsData.regions as any[]).find((r: any) => r.id === regionId);
+                  if (!region) return "";
+                  const c = region.center;
+                  const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
+                  const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
+                  return `${ns}${ns && ew ? "-" : ""}${ew}` || "central";
+                }
+                function vagueHint(regionId: string) {
+                  const region = (regionsData.regions as any[]).find((r: any) => r.id === regionId);
+                  if (!region) return "somewhere";
+                  const dir = compassHint(regionId);
+                  const typeMap: Record<string, string> = {
+                    forest: "forest", frozen: "frozen wastes", volcano: "volcanic lands",
+                    mountains: "mountains", plateau: "high ground", swamp: "boglands",
+                    desert: "deserts", beach: "coastal lands", hilly: "hills",
+                    shrine: "ancient site", village: "settlement",
+                  };
+                  const terrain = typeMap[region.type] ?? "wilds";
+                  return `${dir} ${terrain}`;
+                }
+                return (
+                  <div key={quest.id} className={`rounded border p-3 ${
+                    isComplete ? "border-emerald-800/40 bg-emerald-950/20"
+                    : isAccepted ? "border-amber-800/40 bg-amber-950/20"
+                    : isRejected ? "border-red-800/40 bg-red-950/20"
+                    : "border-zinc-700/30 bg-zinc-900/30 opacity-60"
+                  }`}>
+                    <div className="flex items-center justify-between">
+                      <span className={`text-sm font-medium ${
+                        isComplete ? "text-emerald-300" : isAccepted ? "text-amber-200" : isRejected ? "text-red-400" : "text-zinc-400"
+                      }`}>{quest.title}</span>
+                      {isComplete ? (
+                        <span className="text-[10px] text-emerald-500">✓ Done</span>
+                      ) : isAccepted ? (
+                        <span className="text-[10px] text-zinc-500">Stage {stage}/2</span>
+                      ) : isRejected ? (
+                        <span className="text-[10px] text-red-500">✗ Rejected</span>
+                      ) : (
+                        <span className="text-[10px] text-zinc-600">Undiscovered</span>
+                      )}
+                    </div>
+                    {!isRejected && !isComplete && (
+                      <p className="text-xs text-zinc-500 italic mt-1">"{quest.giver_text}"</p>
+                    )}
+                    {isAccepted && (
+                      <div className="mt-2 space-y-1">
+                        {stage === 1 && !hasClue && (
+                          <>
+                            <p className="text-xs text-zinc-400">Objective: <span className="text-amber-200/80">{quest.hidden_objective}</span></p>
+                            <p className="text-xs text-zinc-400">Search <span className="text-amber-300/80 italic">{vagueHint(quest.clue_region_id)}</span> for clues</p>
+                          </>
+                        )}
+                        {stage === 1 && hasClue && (
+                          <>
+                            <p className="text-xs text-zinc-400">Clue found: <span className="text-amber-200/80">{quest.clue_text}</span></p>
+                            <p className="text-xs text-zinc-400">The trail leads <span className="text-amber-300/80 italic">{vagueHint(quest.final_region_id)}</span> — Search to complete</p>
+                          </>
+                        )}
+                        {stage >= 2 && !isComplete && (
+                          <>
+                            <p className="text-xs text-zinc-400">Clue: <span className="text-amber-200/80">{quest.clue_text}</span></p>
+                            <p className="text-xs text-zinc-400">Search <span className="text-amber-300/80 italic">{vagueHint(quest.final_region_id)}</span> to complete the quest</p>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {isComplete && (
+                      <p className="text-xs text-emerald-400/60 mt-1">{quest.final_text}</p>
+                    )}
+                    {isRejected && (
+                      <p className="text-xs text-red-400/60 mt-1">Quest declined.</p>
+                    )}
+                    {!state && (
+                      <p className="text-xs text-zinc-500 mt-1">Visit the quest giver to begin this quest.</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              onClick={() => setShowQuestLog(false)}
+              className="w-full mt-4 py-2 bg-zinc-800/80 hover:bg-zinc-700 rounded-lg transition-colors"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Combat modal */}

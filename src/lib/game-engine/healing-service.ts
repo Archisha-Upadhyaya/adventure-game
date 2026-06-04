@@ -4,6 +4,74 @@ import { getPlayer, addRoomEvent, updatePlayer } from './room-service';
 import { isAbilityUsed, markAbilityUsed } from './game-state-store';
 import regionsData from '@/data/regions.json';
 
+function getRegionById(regionId: string) {
+  return regionsData.regions.find((r) => r.id === regionId) ?? null;
+}
+
+const HEALING_NARRATIVES: Record<string, string[]> = {
+  shrine: [
+    "Ancient spirits wrap you in warm light",
+    "The shrine's blessing flows through your veins",
+    "Sacred energy mends your wounds",
+  ],
+  village: [
+    "Village healers tend to your wounds",
+    "A warm hearth and kind hands restore your strength",
+    "The villagers share food and salves",
+  ],
+  forest: [
+    "The forest's gentle magic soothes your pain",
+    "Fresh springs and healing herbs restore you",
+    "Nature's embrace mends your body",
+  ],
+  beach: [
+    "Cool sea breeze and tidal pools refresh your body",
+    "The ocean's calm restores your spirit",
+    "Salt water and sunlight heal your wounds",
+  ],
+  mountains: [
+    "Mountain springs purify your wounds",
+    "The thin air carries healing mist",
+    "Cave crystals emit a restorative glow",
+  ],
+  plateau: [
+    "Wind spirits carry healing energy to you",
+    "The open sky recharges your strength",
+    "Highland herbs and fresh air restore you",
+  ],
+  hilly: [
+    "Hidden hot springs ease your aches",
+    "Wild herbs from the hillsides heal you",
+    "A quiet glade offers rest and recovery",
+  ],
+  desert: [
+    "An oasis spring quenches and heals you",
+    "Desert blooms release healing pollen",
+    "Ancient healing stones warm your body",
+  ],
+  frozen: [
+    "A warm thermal vent thaws your frozen wounds",
+    "Ice crystals dissolve into healing mist",
+    "The cold sharpens your senses as warmth returns",
+  ],
+  volcano: [
+    "Mineral-rich hot springs mend your flesh",
+    "Volcanic clay soothes your burns",
+    "The earth's inner fire restores your vitality",
+  ],
+  swamp: [
+    "Swamp herbs, despite the stench, heal your wounds",
+    "Murky waters surprisingly ease your pain",
+    "Fungal poultices drawn from the bog restore you",
+  ],
+};
+
+const FALLBACK_HEAL_NARRATIVES = [
+  "A wave of warmth restores your strength",
+  "Healing energy flows through you",
+  "Your wounds close and your spirit lifts",
+];
+
 /**
  * Healing locations (Camp/Village/Temple/Shrine) restore HP on entry.
  * AP refreshes only at turn start; healing never restores AP.
@@ -48,7 +116,11 @@ export async function resolveHealing(
     `Restored ${actualHealed} HP (now ${newHp})`
   );
 
-  return { healed: actualHealed, hp_after: newHp };
+  const regionType = region?.type ?? "unknown";
+  const pool = HEALING_NARRATIVES[regionType] ?? FALLBACK_HEAL_NARRATIVES;
+  const narrative = pool[Math.floor(Math.random() * pool.length)];
+
+  return { healed: actualHealed, hp_after: newHp, narrative: `${narrative}: +${actualHealed} HP` };
 }
 
 export async function healerRevive(
@@ -114,10 +186,6 @@ export async function healerTransferHP(
   );
 
   return { success: true, message: `Transferred ${actualTransfer} HP` };
-}
-
-function getRegionById(regionId: string) {
-  return regionsData.regions.find((r) => r.id === regionId) ?? null;
 }
 
 /** HP a player would recover from a healing region. */

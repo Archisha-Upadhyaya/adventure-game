@@ -214,6 +214,6 @@ export async function resolveToxicRegion(
     damage,
     item_lost: itemLost,
     no_healing: toxicRegion.no_healing,
-    narrative: `${narrative} — ${effectText}`,
+    narrative: `${narrative}: ${effectText}`,
   };
 }

@@ -37,7 +37,7 @@ function isSearchLike(action: RegionActionId): boolean {
 export async function resolveRegionAction(
   playerId: string,
   action: RegionActionId
-): Promise<{ action: RegionActionId; message: string; item_found: string | null }> {
+): Promise<{ action: RegionActionId; message: string; item_found: string | null; quest_completed: { title: string; final_text: string; reward_label: string } | null }> {
   const player = await getPlayer(playerId);
   if (!player) throw new Error("Player not found");
   if (player.hp <= 0) throw new Error("Player is dead");
@@ -54,11 +54,21 @@ export async function resolveRegionAction(
   const world = await getWorldEntity(player.room_id);
   let message = `${player.username} used ${action.replaceAll("_", " ")} in ${region.name}.`;
   let itemFound: string | null = null;
+  let questCompleted: { title: string; final_text: string; reward_label: string } | null = null;
 
   if (isSearchLike(action) && world) {
     const quest = await progressQuestSearch(playerId, regionId);
-    if (quest) message = quest.message;
-    else {
+    if (quest) {
+      message = quest.message;
+      // Check if quest was just completed (stage went to 3)
+      if (quest.state.status === "completed") {
+        questCompleted = {
+          title: quest.quest.title,
+          final_text: quest.quest.final_text,
+          reward_label: quest.quest.reward.label,
+        };
+      }
+    } else {
       itemFound = await checkHiddenItems(playerId, regionId, world);
       message = itemFound ? `${player.username} found ${itemFound}.` : `${player.username} found no hidden prize here.`;
     }
@@ -87,5 +97,5 @@ export async function resolveRegionAction(
   }
 
   await addRoomEvent(player.room_id, playerId, "REGION_ACTION", message, null);
-  return { action, message, item_found: itemFound };
+  return { action, message, item_found: itemFound, quest_completed: questCompleted };
 }
