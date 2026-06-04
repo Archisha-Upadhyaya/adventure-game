@@ -19,6 +19,8 @@ interface RoomGameState {
   currentTurnPlayerId: string | null;
   round: number;
   oldLadyHintRounds: Map<string, number>;
+  // Crafting ore mined from Plateau regions; consumed by Forge.
+  playerOre: Map<string, number>;
 }
 
 const roomStates = new Map<string, RoomGameState>();
@@ -36,6 +38,7 @@ export function initRoomState(roomId: string, bossHp: number): void {
     currentTurnPlayerId: null,
     round: 1,
     oldLadyHintRounds: new Map(),
+    playerOre: new Map(),
   });
 }
 
@@ -210,6 +213,27 @@ export function setTreasureFound(roomId: string): void {
 
 export function isTreasureFound(roomId: string): boolean {
   return roomStates.get(roomId)?.treasureFound ?? false;
+}
+
+export function getPlayerOre(roomId: string, playerId: string): number {
+  return roomStates.get(roomId)?.playerOre.get(playerId) ?? 0;
+}
+
+export function addPlayerOre(roomId: string, playerId: string, amount = 1): number {
+  const state = roomStates.get(roomId);
+  if (!state) return 0;
+  const next = (state.playerOre.get(playerId) ?? 0) + amount;
+  state.playerOre.set(playerId, next);
+  return next;
+}
+
+export function consumePlayerOre(roomId: string, playerId: string): boolean {
+  const state = roomStates.get(roomId);
+  if (!state) return false;
+  const current = state.playerOre.get(playerId) ?? 0;
+  if (current <= 0) return false;
+  state.playerOre.set(playerId, current - 1);
+  return true;
 }
 
 export function removeRoomState(roomId: string): void {

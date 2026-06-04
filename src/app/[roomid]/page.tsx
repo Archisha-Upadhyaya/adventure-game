@@ -99,16 +99,29 @@ function getAdjacentRegionIds(regionId: string): string[] {
   return [...(regionAdjacencyCache.get(regionId) ?? [])];
 }
 
-const regionActionsByType: Record<string, { id: RegionActionId; label: string }[]> = {
-  forest: [{ id: "search", label: "Search" }, { id: "hunt", label: "Hunt" }, { id: "scout", label: "Scout" }],
-  village: [{ id: "talk", label: "Talk" }, { id: "trade", label: "Trade" }],
-  shrine: [{ id: "pray", label: "Pray" }, { id: "blessing", label: "Blessing" }, { id: "search", label: "Search" }],
-  frozen: [{ id: "search", label: "Search" }, { id: "investigate", label: "Investigate" }, { id: "endure", label: "Endure" }],
-  desert: [{ id: "search_ruins", label: "Search Ruins" }, { id: "follow_tracks", label: "Follow Tracks" }],
-  swamp: [{ id: "explore", label: "Explore" }, { id: "gather_herbs", label: "Gather Herbs" }],
-  plateau: [{ id: "observe", label: "Observe" }, { id: "mine", label: "Mine" }],
-  volcano: [{ id: "search_lava_cave", label: "Search Lava Cave" }, { id: "forge", label: "Forge" }],
-  beach: [{ id: "search_shore", label: "Search Shore" }, { id: "fish", label: "Fish" }],
+const regionActionsByType: Record<string, { id: RegionActionId; label: string; category: "get_resources" | "get_information" }[]> = {
+  forest:    [{ id: "hunt",             label: "Hunt",             category: "get_resources"   },
+              { id: "scout",            label: "Scout",            category: "get_information" }],
+  village:   [{ id: "talk",             label: "Talk",             category: "get_information" },
+              { id: "rest",             label: "Rest",             category: "get_resources"   }],
+  shrine:    [{ id: "pray",             label: "Pray",             category: "get_information" },
+              { id: "blessing",         label: "Blessing",         category: "get_resources"   }],
+  frozen:    [{ id: "investigate",      label: "Investigate",      category: "get_information" },
+              { id: "endure",           label: "Endure",           category: "get_resources"   }],
+  desert:    [{ id: "search_ruins",     label: "Search Ruins",     category: "get_information" },
+              { id: "follow_tracks",    label: "Follow Tracks",    category: "get_information" }],
+  swamp:     [{ id: "explore",          label: "Explore",          category: "get_information" },
+              { id: "gather_herbs",     label: "Gather Herbs",     category: "get_resources"   }],
+  plateau:   [{ id: "observe",          label: "Observe",          category: "get_information" },
+              { id: "mine",             label: "Mine",             category: "get_resources"   }],
+  volcano:   [{ id: "search_lava_cave", label: "Search Lava Cave", category: "get_information" },
+              { id: "forge",            label: "Forge",            category: "get_resources"   }],
+  beach:     [{ id: "search_shore",     label: "Search Shore",     category: "get_information" },
+              { id: "fish",             label: "Fish",             category: "get_resources"   }],
+  mountains: [{ id: "observe",          label: "Observe",          category: "get_information" },
+              { id: "investigate",      label: "Investigate",      category: "get_information" }],
+  hilly:     [{ id: "scout",            label: "Scout",            category: "get_information" },
+              { id: "hunt",             label: "Hunt",             category: "get_resources"   }],
 };
 
 export default function RoomPage({ params }: { params: Promise<{ roomid: string }> }) {
@@ -1233,7 +1246,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const currentRegion = currentPlayer?.region_id
     ? (regionsData.regions as Region[]).find((region) => region.id === currentPlayer.region_id) ?? null
     : null;
-  const currentRegionActions = currentRegion ? regionActionsByType[currentRegion.type] ?? [{ id: "search" as const, label: "Search" }] : [];
+  const currentRegionActions = currentRegion ? regionActionsByType[currentRegion.type] ?? [] : [];
 
   // Main game view
   return (
@@ -1445,10 +1458,12 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   const quest = allQuests.find((q: QuestInstance) => q.id === state.quest_id);
                   if (!quest) continue;
                   if (quest.clue_region_id !== regionId) continue;
+                  const infoAction = currentRegionActions.find((a) => a.category === "get_information");
+                  if (!infoAction) return null;
                   return (
                     <button
                       key={`quest-${quest.id}`}
-                      onClick={() => handleRegionAction("search")}
+                      onClick={() => handleRegionAction(infoAction.id)}
                       disabled={!isMyTurn}
                       className="w-full py-2 px-4 bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 rounded text-amber-200 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                     >
