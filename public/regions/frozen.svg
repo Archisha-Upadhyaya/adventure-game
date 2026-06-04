@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#a8ccdf"/>
+    <!-- ice ground -->
+    <rect x="0" y="58" width="100" height="19" fill="#c0dff0"/>
+    <!-- cartographic mountain/ice peak icons (pairs of triangles) -->
+    <!-- back row smaller -->
+    <polygon points="18,40 12,52 24,52" fill="#5888a0"/><polygon points="25,40 20,52 30,52" fill="#6898b0"/>
+    <polygon points="72,38 66,50 78,50" fill="#5888a0"/><polygon points="79,38 74,50 84,50" fill="#6898b0"/>
+    <!-- snow caps on back peaks -->
+    <polygon points="18,40 14,46 22,46" fill="#ddeef8" opacity="0.9"/>
+    <polygon points="72,38 68,44 76,44" fill="#ddeef8" opacity="0.9"/>
+    <!-- middle row -->
+    <polygon points="34,32 27,46 41,46" fill="#4a7890"/><polygon points="43,31 37,46 49,46" fill="#5888a0"/>
+    <polygon points="57,31 51,46 63,46" fill="#4a7890"/><polygon points="66,32 60,46 72,46" fill="#5888a0"/>
+    <!-- snow caps middle row -->
+    <polygon points="34,32 29,39 39,39" fill="#eef6ff"/>
+    <polygon points="43,31 38,38 48,38" fill="#eef6ff"/>
+    <polygon points="57,31 52,38 62,38" fill="#eef6ff"/>
+    <polygon points="66,32 61,39 71,39" fill="#eef6ff"/>
+    <!-- front large peaks -->
+    <polygon points="28,22 18,42 38,42" fill="#4070888"/><polygon points="50,16 38,42 62,42" fill="#3a6880"/><polygon points="72,22 62,42 82,42" fill="#4a7890"/>
+    <!-- snow on front peaks -->
+    <polygon points="28,22 22,32 34,32" fill="#ffffff" opacity="0.9"/>
+    <polygon points="50,16 43,28 57,28" fill="#ffffff"/>
+    <polygon points="72,22 66,32 78,32" fill="#ffffff" opacity="0.9"/>
+    <!-- snowflakes (cartographic cross style) -->
+    <g transform="translate(14,22)" stroke="white" stroke-width="1" opacity="0.9">
+      <line x1="0" y1="-5" x2="0" y2="5"/><line x1="-5" y1="0" x2="5" y2="0"/>
+      <line x1="-3.5" y1="-3.5" x2="3.5" y2="3.5"/><line x1="3.5" y1="-3.5" x2="-3.5" y2="3.5"/>
+    </g>
+    <g transform="translate(86,24)" stroke="white" stroke-width="1" opacity="0.9">
+      <line x1="0" y1="-5" x2="0" y2="5"/><line x1="-5" y1="0" x2="5" y2="0"/>
+      <line x1="-3.5" y1="-3.5" x2="3.5" y2="3.5"/><line x1="3.5" y1="-3.5" x2="-3.5" y2="3.5"/>
+    </g>
+    <g transform="translate(50,8)" stroke="white" stroke-width="0.9" opacity="0.8">
+      <line x1="0" y1="-4" x2="0" y2="4"/><line x1="-4" y1="0" x2="4" y2="0"/>
+      <line x1="-2.8" y1="-2.8" x2="2.8" y2="2.8"/><line x1="2.8" y1="-2.8" x2="-2.8" y2="2.8"/>
+    </g>
+    <!-- ice surface lines -->
+    <line x1="10" y1="66" x2="30" y2="66" stroke="#88c0d8" stroke-width="1" opacity="0.7"/>
+    <line x1="40" y1="63" x2="65" y2="63" stroke="#88c0d8" stroke-width="1" opacity="0.7"/>
+    <line x1="72" y1="67" x2="92" y2="67" stroke="#88c0d8" stroke-width="1" opacity="0.7"/>
+    <!-- snow dots -->
+    <circle cx="24" cy="10" r="1.2" fill="white" opacity="0.8"/>
+    <circle cx="66" cy="8" r="1.2" fill="white" opacity="0.8"/>
+    <circle cx="82" cy="14" r="1" fill="white" opacity="0.7"/>
+    <circle cx="16" cy="56" r="1" fill="white" opacity="0.6"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#3a6880" stroke-width="2"/>
+</svg>

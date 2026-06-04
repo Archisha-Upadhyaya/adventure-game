@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#a0aab8"/>
+    <!-- base rocky ground -->
+    <rect x="0" y="58" width="100" height="19" fill="#808898"/>
+    <!-- many layered mountain peaks (cartographic style) -->
+    <!-- far back peaks (small, muted) -->
+    <polygon points="12,52 6,62 18,62" fill="#6a7888"/><polygon points="18,52 13,62 23,62" fill="#788898"/>
+    <polygon points="82,50 76,60 88,60" fill="#6a7888"/><polygon points="88,50 83,60 93,60" fill="#788898"/>
+    <polygon points="46,48 40,58 52,58" fill="#708088"/><polygon points="54,48 48,58 60,58" fill="#788898"/>
+    <!-- mid layer peaks -->
+    <polygon points="22,44 13,58 31,58" fill="#586878"/>
+    <polygon points="32,42 23,58 41,58" fill="#607080"/>
+    <polygon points="50,40 40,58 60,58" fill="#586878"/>
+    <polygon points="68,42 59,58 77,58" fill="#607080"/>
+    <polygon points="78,44 69,58 87,58" fill="#586878"/>
+    <!-- snow on mid peaks -->
+    <polygon points="22,44 16,52 28,52" fill="#e8eef0" opacity="0.85"/>
+    <polygon points="32,42 26,50 38,50" fill="#e8eef0" opacity="0.85"/>
+    <polygon points="50,40 44,50 56,50" fill="#e8eef0" opacity="0.85"/>
+    <polygon points="68,42 62,50 74,50" fill="#e8eef0" opacity="0.85"/>
+    <polygon points="78,44 72,52 84,52" fill="#e8eef0" opacity="0.85"/>
+    <!-- front large peaks -->
+    <polygon points="18,30 4,56 32,56" fill="#485868"/>
+    <polygon points="50,22 32,56 68,56" fill="#3a4858"/>
+    <polygon points="82,30 68,56 96,56" fill="#485868"/>
+    <!-- shading on front peaks -->
+    <polygon points="50,22 68,56 56,56" fill="#283848" opacity="0.4"/>
+    <polygon points="18,30 32,56 26,56" fill="#283848" opacity="0.4"/>
+    <polygon points="82,30 96,56 88,56" fill="#283848" opacity="0.4"/>
+    <!-- snow caps on front peaks -->
+    <polygon points="18,30 10,44 26,44" fill="#f0f4f8"/>
+    <polygon points="50,22 40,38 60,38" fill="#f0f4f8"/>
+    <polygon points="82,30 74,44 90,44" fill="#f0f4f8"/>
+    <!-- rock texture lines on faces -->
+    <line x1="24" y1="46" x2="28" y2="54" stroke="#384858" stroke-width="0.9" opacity="0.5"/>
+    <line x1="44" y1="44" x2="48" y2="52" stroke="#384858" stroke-width="0.9" opacity="0.5"/>
+    <line x1="56" y1="44" x2="60" y2="52" stroke="#384858" stroke-width="0.9" opacity="0.5"/>
+    <line x1="76" y1="46" x2="80" y2="54" stroke="#384858" stroke-width="0.9" opacity="0.5"/>
+    <!-- foreground boulders -->
+    <ellipse cx="12" cy="64" rx="8" ry="4" fill="#606870" stroke="#485060" stroke-width="0.7"/>
+    <ellipse cx="50" cy="68" rx="10" ry="4.5" fill="#606870" stroke="#485060" stroke-width="0.7"/>
+    <ellipse cx="88" cy="64" rx="8" ry="4" fill="#606870" stroke="#485060" stroke-width="0.7"/>
+    <ellipse cx="30" cy="67" rx="5" ry="2.5" fill="#707880" stroke="#485060" stroke-width="0.6"/>
+    <ellipse cx="70" cy="66" rx="5" ry="2.5" fill="#707880" stroke="#485060" stroke-width="0.6"/>
+    <!-- stars / sky -->
+    <circle cx="26" cy="10" r="1" fill="white" opacity="0.7"/>
+    <circle cx="72" cy="8" r="1" fill="white" opacity="0.7"/>
+    <circle cx="50" cy="6" r="1.2" fill="white" opacity="0.8"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#384858" stroke-width="2"/>
+</svg>

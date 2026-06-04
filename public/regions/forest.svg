@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#92a862"/>
+    <!-- row 1 -->
+    <polygon points="22,16 18,26 26,26" fill="#3d5c20"/><rect x="21" y="26" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="38,11 34,21 42,21" fill="#4a6a28"/><rect x="37" y="21" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="54,9 50,19 58,19" fill="#3d5c20"/><rect x="53" y="19" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="70,13 66,23 74,23" fill="#4a6a28"/><rect x="69" y="23" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="84,17 80,27 88,27" fill="#3d5c20"/><rect x="83" y="27" width="2" height="3" fill="#5a3a18"/>
+    <!-- row 2 -->
+    <polygon points="12,32 8,43 16,43" fill="#4a6a28"/><rect x="11" y="43" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="28,28 24,39 32,39" fill="#3d5c20"/><rect x="27" y="39" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="44,26 40,37 48,37" fill="#558040"/><rect x="43" y="37" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="60,25 56,36 64,36" fill="#3d5c20"/><rect x="59" y="36" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="76,28 72,39 80,39" fill="#4a6a28"/><rect x="75" y="39" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="90,32 86,43 94,43" fill="#3d5c20"/><rect x="89" y="43" width="2" height="3" fill="#5a3a18"/>
+    <!-- row 3 -->
+    <polygon points="20,46 16,57 24,57" fill="#558040"/><rect x="19" y="57" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="36,43 32,54 40,54" fill="#3d5c20"/><rect x="35" y="54" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="52,42 48,53 56,53" fill="#4a6a28"/><rect x="51" y="53" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="68,43 64,54 72,54" fill="#3d5c20"/><rect x="67" y="54" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="82,45 78,56 86,56" fill="#558040"/><rect x="81" y="56" width="2" height="3" fill="#5a3a18"/>
+    <!-- row 4 -->
+    <polygon points="30,60 26,70 34,70" fill="#4a6a28"/><rect x="29" y="70" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="50,58 46,68 54,68" fill="#3d5c20"/><rect x="49" y="68" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="70,59 66,69 74,69" fill="#4a6a28"/><rect x="69" y="69" width="2" height="3" fill="#5a3a18"/>
+    <!-- infill smaller trees -->
+    <polygon points="31,16 28,23 34,23" fill="#558040" opacity="0.85"/>
+    <polygon points="62,14 59,21 65,21" fill="#3d5c20" opacity="0.85"/>
+    <polygon points="46,40 43,47 49,47" fill="#4a6a28" opacity="0.85"/>
+    <polygon points="78,41 75,48 81,48" fill="#3d5c20" opacity="0.85"/>
+    <polygon points="42,58 39,65 45,65" fill="#558040" opacity="0.85"/>
+    <polygon points="60,57 57,64 63,64" fill="#4a6a28" opacity="0.85"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#2e4a14" stroke-width="2"/>
+</svg>

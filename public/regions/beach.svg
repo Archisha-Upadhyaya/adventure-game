@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <!-- water left half, sand right half blended -->
+    <rect width="100" height="77" fill="#70b8d0"/>
+    <!-- sand patch covers right half and bottom -->
+    <rect x="38" y="0" width="62" height="77" fill="#d8c060"/>
+    <!-- blend the seam with a diagonal -->
+    <polygon points="28,0 58,0 100,35 100,77 38,77 0,50 0,25" fill="#70b8d0"/>
+    <polygon points="52,0 100,0 100,77 52,77" fill="#d8c060" opacity="0.9"/>
+    <!-- water surface waves (many arcs) -->
+    <path d="M 0 24 Q 8 20 16 24 Q 24 28 32 24" fill="none" stroke="#4a9ab8" stroke-width="1.2"/>
+    <path d="M 0 32 Q 10 28 20 32 Q 30 36 40 32" fill="none" stroke="#4a9ab8" stroke-width="1.2"/>
+    <path d="M 0 40 Q 12 36 22 40 Q 32 44 42 40 Q 50 36 56 40" fill="none" stroke="#4a9ab8" stroke-width="1.2"/>
+    <path d="M 0 49 Q 14 45 26 49 Q 36 53 46 49" fill="none" stroke="#4a9ab8" stroke-width="1"/>
+    <path d="M 4 58 Q 16 54 28 58 Q 38 62 46 58" fill="none" stroke="#4a9ab8" stroke-width="1"/>
+    <path d="M 0 66 Q 12 62 24 66 Q 34 70 44 66" fill="none" stroke="#4a9ab8" stroke-width="1"/>
+    <!-- sand ripple lines -->
+    <path d="M 55 30 Q 70 27 85 30 Q 95 32 100 30" fill="none" stroke="#b8a040" stroke-width="0.9"/>
+    <path d="M 52 40 Q 68 37 84 40 Q 94 42 100 40" fill="none" stroke="#b8a040" stroke-width="0.9"/>
+    <path d="M 54 52 Q 68 49 86 52 Q 95 54 100 52" fill="none" stroke="#b8a040" stroke-width="0.9"/>
+    <path d="M 55 63 Q 70 60 88 63 Q 96 65 100 63" fill="none" stroke="#b8a040" stroke-width="0.8"/>
+    <!-- palm tree 1 (right area) -->
+    <path d="M 72 72 Q 73 62 74 52 Q 75 46 76 38" stroke="#7a5020" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <path d="M 76 38 Q 66 35 60 40" stroke="#4a7828" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M 76 38 Q 68 30 66 22" stroke="#4a7828" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M 76 38 Q 80 28 82 22" stroke="#4a7828" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M 76 38 Q 86 34 90 30" stroke="#4a7828" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <circle cx="76" cy="39" r="2" fill="#7a5020"/>
+    <!-- palm tree 2 (right edge) -->
+    <path d="M 88 74 Q 89 65 90 56 Q 91 50 92 44" stroke="#7a5020" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <path d="M 92 44 Q 84 40 80 45" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M 92 44 Q 86 36 85 30" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M 92 44 Q 98 40 100 35" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <!-- palm tree 3 (mid) -->
+    <path d="M 62 75 Q 63 66 64 57 Q 65 51 66 43" stroke="#7a5020" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <path d="M 66 43 Q 58 39 54 44" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M 66 43 Q 62 35 62 27" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M 66 43 Q 74 39 78 34" stroke="#4a7828" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <!-- shells and starfish on sand -->
+    <ellipse cx="60" cy="67" rx="3" ry="2" fill="#e8c870" stroke="#c0a040" stroke-width="0.6"/>
+    <ellipse cx="80" cy="70" rx="2.5" ry="1.5" fill="#e8c870" stroke="#c0a040" stroke-width="0.6"/>
+    <circle cx="95" cy="68" r="2" fill="#f0b860" stroke="#c0a040" stroke-width="0.6"/>
+    <!-- starfish -->
+    <path d="M68,61 L66,66 L68,61 L64,63 L68,61 L66,57 L68,61 L72,63 L68,61 L70,66 Z" fill="#e89050" stroke-width="0"/>
+    <!-- small sailboat on water -->
+    <line x1="20" y1="42" x2="20" y2="30" stroke="#8a6040" stroke-width="1.2"/>
+    <polygon points="20,30 20,40 28,38" fill="#c8a060" opacity="0.8"/>
+    <line x1="14" y1="42" x2="28" y2="42" stroke="#8a6040" stroke-width="1.2"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#3a7898" stroke-width="2"/>
+</svg>

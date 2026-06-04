@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#c07050"/>
+    <!-- lava ground glow -->
+    <rect x="0" y="58" width="100" height="19" fill="#d04020" opacity="0.7"/>
+    <ellipse cx="50" cy="72" rx="50" ry="12" fill="#e85020" opacity="0.5"/>
+    <!-- small background volcano cones -->
+    <polygon points="18,52 10,64 26,64" fill="#8a3018"/>
+    <polygon points="82,50 74,62 90,62" fill="#8a3018"/>
+    <!-- lava crack lines on ground -->
+    <line x1="20" y1="65" x2="36" y2="72" stroke="#ff5020" stroke-width="1.5" opacity="0.7"/>
+    <line x1="64" y1="67" x2="78" y2="74" stroke="#ff5020" stroke-width="1.5" opacity="0.7"/>
+    <line x1="44" y1="69" x2="52" y2="77" stroke="#ff6030" stroke-width="1.2" opacity="0.7"/>
+    <!-- main volcano (left) -->
+    <polygon points="28,52 14,66 42,66" fill="#6a2010"/>
+    <polygon points="28,52 20,64 36,64" fill="#7a2818"/>
+    <!-- snow cap with crater -->
+    <polygon points="28,52 22,60 34,60" fill="#c88060" opacity="0.6"/>
+    <ellipse cx="28" cy="51" rx="5" ry="3" fill="#2a0a00"/>
+    <ellipse cx="28" cy="51" rx="3" ry="2" fill="#ff4010" opacity="0.9"/>
+    <!-- smoke from left -->
+    <circle cx="26" cy="47" r="4" fill="#5a3020" opacity="0.6"/>
+    <circle cx="30" cy="43" r="4.5" fill="#4a2010" opacity="0.5"/>
+    <circle cx="28" cy="38" r="5" fill="#3a1808" opacity="0.4"/>
+    <!-- main volcano (right) -->
+    <polygon points="72,50 58,66 86,66" fill="#6a2010"/>
+    <polygon points="72,50 64,64 80,64" fill="#7a2818"/>
+    <ellipse cx="72" cy="49" rx="5" ry="3" fill="#2a0a00"/>
+    <ellipse cx="72" cy="49" rx="3" ry="2" fill="#ff4010" opacity="0.9"/>
+    <!-- smoke from right -->
+    <circle cx="70" cy="44" r="4" fill="#5a3020" opacity="0.6"/>
+    <circle cx="74" cy="40" r="4.5" fill="#4a2010" opacity="0.5"/>
+    <circle cx="72" cy="35" r="5" fill="#3a1808" opacity="0.4"/>
+    <!-- centre small volcano -->
+    <polygon points="50,32 40,50 60,50" fill="#7a2818"/>
+    <polygon points="50,32 43,46 57,46" fill="#8a3020"/>
+    <ellipse cx="50" cy="31" rx="4" ry="2.5" fill="#2a0a00"/>
+    <ellipse cx="50" cy="31" rx="2.5" ry="1.5" fill="#ff5020" opacity="0.9"/>
+    <!-- lava streams on main cones -->
+    <path d="M 26 54 Q 22 60 18 66" stroke="#ff4010" stroke-width="2.5" fill="none" opacity="0.8"/>
+    <path d="M 30 54 Q 34 60 38 66" stroke="#ff4010" stroke-width="2.5" fill="none" opacity="0.8"/>
+    <path d="M 70 52 Q 66 58 62 66" stroke="#ff4010" stroke-width="2.5" fill="none" opacity="0.8"/>
+    <path d="M 74 52 Q 78 58 82 66" stroke="#ff4010" stroke-width="2.5" fill="none" opacity="0.8"/>
+    <!-- ember dots -->
+    <circle cx="22" cy="42" r="1.5" fill="#ff8020" opacity="0.9"/>
+    <circle cx="34" cy="36" r="1.2" fill="#ffaa20" opacity="0.8"/>
+    <circle cx="66" cy="38" r="1.5" fill="#ff8020" opacity="0.9"/>
+    <circle cx="78" cy="34" r="1.2" fill="#ffaa20" opacity="0.8"/>
+    <circle cx="44" cy="26" r="1" fill="#ff8020" opacity="0.7"/>
+    <circle cx="56" cy="24" r="1" fill="#ffaa20" opacity="0.7"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#601808" stroke-width="2"/>
+</svg>

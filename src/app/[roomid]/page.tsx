@@ -259,6 +259,23 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
   const [canvasSize, setCanvasSize] = useState({ w: 1200, h: 800 });
   const regions = regionsData.regions as Region[];
 
+  const regionImagesRef = useRef<Record<string, HTMLImageElement>>({});
+  const [regionImagesReady, setRegionImagesReady] = useState(false);
+  useEffect(() => {
+    const types = ["forest","village","shrine","frozen","desert","swamp","plateau","volcano","beach","mountains","hilly"];
+    let loaded = 0;
+    types.forEach((type) => {
+      const img = new Image();
+      img.onload = () => {
+        regionImagesRef.current[type] = img;
+        loaded++;
+        if (loaded === types.length) setRegionImagesReady(true);
+      };
+      img.onerror = () => { loaded++; if (loaded === types.length) setRegionImagesReady(true); };
+      img.src = `/regions/${type}.svg`;
+    });
+  }, []);
+
   // Resize canvas to fill container
   useEffect(() => {
     const container = containerRef.current;
@@ -806,25 +823,40 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       ctx.stroke();
     }
 
-    // Draw all regions as connected green landmass
+    // Draw terrain SVG icons clipped to each region polygon
     regions.forEach((region) => {
       const pts = region.boundings;
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      const bboxX = Math.min(...xs);
+      const bboxY = Math.min(...ys);
+      const bboxW = Math.max(...xs) - bboxX;
+      const bboxH = Math.max(...ys) - bboxY;
+      const img = regionImagesRef.current[region.type];
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.fillStyle = "#2d5a27";
-      ctx.fill();
+      if (img && img.complete && img.naturalWidth > 0) {
+        ctx.clip();
+        ctx.drawImage(img, bboxX, bboxY, bboxW, bboxH);
+      } else {
+        // Fallback solid fill until images load
+        ctx.fillStyle = "#2d5a27";
+        ctx.fill();
+      }
+      ctx.restore();
     });
 
-    // Subtle inner shading
+    // Subtle edge-darkening vignette per region
     regions.forEach((region) => {
       const pts = region.boundings;
       const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
       const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, 60);
-      gradient.addColorStop(0, "rgba(255,255,255,0.04)");
-      gradient.addColorStop(1, "rgba(0,0,0,0.08)");
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, 70);
+      gradient.addColorStop(0, "rgba(255,255,255,0.03)");
+      gradient.addColorStop(1, "rgba(0,0,0,0.18)");
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -844,7 +876,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.fillStyle = isSel ? color + "55" : isHov || isPlayerR ? color + "44" : color + "22";
+      ctx.fillStyle = isSel ? color + "66" : isHov || isPlayerR ? color + "44" : color + "18";
       ctx.fill();
     });
 
@@ -1028,7 +1060,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     ctx.fillStyle = "#9ca3af";
     ctx.font = "11px sans-serif";
     ctx.fillText("Click a region to move. Hover for details.", W / 2, 46);
-  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion, regionImagesReady]);
 
   useEffect(() => {
     drawMap();

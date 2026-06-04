@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#b0a0c8"/>
+    <!-- subtle radial glow behind main shrine -->
+    <circle cx="50" cy="36" r="28" fill="#c8b8e0" opacity="0.4"/>
+    <!-- small decorative shrines scattered -->
+    <!-- shrine helper: base rect + column lines + pointed roof polygon -->
+    <!-- left shrine -->
+    <rect x="14" y="36" width="14" height="12" fill="#d0c0e0" stroke="#5a3a80" stroke-width="0.7"/>
+    <polygon points="13,36 29,36 21,28" fill="#7a5090" stroke="#5a3a80" stroke-width="0.7"/>
+    <line x1="17" y1="36" x2="17" y2="48" stroke="#8060a0" stroke-width="1"/>
+    <line x1="25" y1="36" x2="25" y2="48" stroke="#8060a0" stroke-width="1"/>
+    <circle cx="21" cy="27" r="1.5" fill="#ffd040"/>
+    <!-- right shrine -->
+    <rect x="72" y="36" width="14" height="12" fill="#d0c0e0" stroke="#5a3a80" stroke-width="0.7"/>
+    <polygon points="71,36 87,36 79,28" fill="#7a5090" stroke="#5a3a80" stroke-width="0.7"/>
+    <line x1="75" y1="36" x2="75" y2="48" stroke="#8060a0" stroke-width="1"/>
+    <line x1="83" y1="36" x2="83" y2="48" stroke="#8060a0" stroke-width="1"/>
+    <circle cx="79" cy="27" r="1.5" fill="#ffd040"/>
+    <!-- main central shrine (larger) -->
+    <rect x="34" y="38" width="32" height="22" fill="#ddd0ee" stroke="#5a3a80" stroke-width="1"/>
+    <polygon points="32,38 68,38 50,20" fill="#8a60a8" stroke="#5a3a80" stroke-width="1"/>
+    <!-- pillars -->
+    <line x1="38" y1="38" x2="38" y2="60" stroke="#9070b8" stroke-width="1.5"/>
+    <line x1="46" y1="38" x2="46" y2="60" stroke="#9070b8" stroke-width="1.5"/>
+    <line x1="54" y1="38" x2="54" y2="60" stroke="#9070b8" stroke-width="1.5"/>
+    <line x1="62" y1="38" x2="62" y2="60" stroke="#9070b8" stroke-width="1.5"/>
+    <!-- spire + orb -->
+    <line x1="50" y1="20" x2="50" y2="13" stroke="#c090d8" stroke-width="1.5"/>
+    <circle cx="50" cy="12" r="2.5" fill="#ffd040" stroke="#c090d8" stroke-width="0.8"/>
+    <!-- door -->
+    <rect x="45" y="50" width="10" height="10" fill="#3a2060" rx="1"/>
+    <!-- steps -->
+    <rect x="32" y="59" width="36" height="3" fill="#b8a8d0" stroke="#8060a0" stroke-width="0.5"/>
+    <rect x="28" y="62" width="44" height="3" fill="#a898c0" stroke="#8060a0" stroke-width="0.5"/>
+    <!-- small altar top-right -->
+    <rect x="78" y="22" width="8" height="5" fill="#c8b8d8" stroke="#5a3a80" stroke-width="0.6"/>
+    <polygon points="77,22 87,22 82,17" fill="#7a5090" stroke="#5a3a80" stroke-width="0.6"/>
+    <!-- small altar bottom-left -->
+    <rect x="14" y="56" width="8" height="5" fill="#c8b8d8" stroke="#5a3a80" stroke-width="0.6"/>
+    <polygon points="13,56 23,56 18,51" fill="#7a5090" stroke="#5a3a80" stroke-width="0.6"/>
+    <!-- floating sparkles -->
+    <circle cx="30" cy="28" r="1.5" fill="#ffd040" opacity="0.8"/>
+    <circle cx="70" cy="26" r="1.5" fill="#ffd040" opacity="0.8"/>
+    <circle cx="22" cy="54" r="1" fill="#ffd040" opacity="0.7"/>
+    <circle cx="78" cy="54" r="1" fill="#ffd040" opacity="0.7"/>
+    <circle cx="50" cy="32" r="1.5" fill="#fff0a0" opacity="0.9"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#5a3a80" stroke-width="2"/>
+</svg>

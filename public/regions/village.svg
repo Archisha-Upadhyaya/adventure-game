@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 77">
+  <defs>
+    <clipPath id="h"><polygon points="50,0 100,19 100,58 50,77 0,58 0,19"/></clipPath>
+  </defs>
+  <g clip-path="url(#h)">
+    <rect width="100" height="77" fill="#c9b87c"/>
+    <!-- roads / dirt paths -->
+    <line x1="50" y1="10" x2="50" y2="68" stroke="#a8904a" stroke-width="2.5" opacity="0.5"/>
+    <line x1="15" y1="38" x2="85" y2="38" stroke="#a8904a" stroke-width="2" opacity="0.5"/>
+    <!-- house helper: roof triangle + wall rect + door -->
+    <!-- top cluster -->
+    <rect x="30" y="14" width="12" height="9" fill="#c09060"/><polygon points="29,14 43,14 36,8" fill="#8a4428"/>
+    <rect x="53" y="13" width="12" height="9" fill="#c09060"/><polygon points="52,13 66,13 59,7" fill="#7a3c24"/>
+    <!-- mid-left cluster -->
+    <rect x="12" y="30" width="11" height="8" fill="#d0a870"/><polygon points="11,30 24,30 17.5,24" fill="#8a4428"/>
+    <rect x="11" y="44" width="11" height="8" fill="#c09060"/><polygon points="10,44 23,44 16.5,38" fill="#7a3c24"/>
+    <!-- centre cluster -->
+    <rect x="38" y="33" width="13" height="10" fill="#d8b880"/><polygon points="37,33 52,33 44.5,26" fill="#8a4428"/>
+    <rect x="50" y="34" width="13" height="10" fill="#c8a870"/><polygon points="49,34 64,34 56.5,27" fill="#7a3c24"/>
+    <!-- doors -->
+    <rect x="43" y="38" width="3" height="5" fill="#5a3018"/>
+    <rect x="56" y="39" width="3" height="5" fill="#5a3018"/>
+    <!-- mid-right cluster -->
+    <rect x="75" y="29" width="11" height="8" fill="#c09060"/><polygon points="74,29 87,29 80.5,23" fill="#8a4428"/>
+    <rect x="76" y="43" width="11" height="8" fill="#d0a870"/><polygon points="75,43 88,43 81.5,37" fill="#7a3c24"/>
+    <!-- bottom cluster -->
+    <rect x="30" y="55" width="11" height="8" fill="#c8a870"/><polygon points="29,55 42,55 35.5,49" fill="#8a4428"/>
+    <rect x="56" y="54" width="11" height="8" fill="#d0a870"/><polygon points="55,54 68,54 61.5,48" fill="#7a3c24"/>
+    <!-- chimneys -->
+    <rect x="33" y="9" width="2" height="5" fill="#906040"/>
+    <rect x="58" y="8" width="2" height="5" fill="#906040"/>
+    <rect x="43" y="27" width="2" height="4" fill="#906040"/>
+    <!-- small trees between houses -->
+    <polygon points="26,38 23,45 29,45" fill="#4a6a28"/><rect x="25" y="45" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="68,22 65,29 71,29" fill="#4a6a28"/><rect x="67" y="29" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="68,50 65,57 71,57" fill="#4a6a28"/><rect x="67" y="57" width="2" height="3" fill="#5a3a18"/>
+    <polygon points="46,58 43,65 49,65" fill="#558040"/><rect x="45" y="65" width="2" height="3" fill="#5a3a18"/>
+  </g>
+  <polygon points="50,0 100,19 100,58 50,77 0,58 0,19" fill="none" stroke="#7a5020" stroke-width="2"/>
+</svg>
