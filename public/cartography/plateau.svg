@@ -1,0 +1,12 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#2a2a2a" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Mesa/butte outline -->
+  <path d="M 8 56 L 14 28 L 50 28 L 56 56 Z" stroke-width="2.8"/>
+  <!-- Flat top emphasis -->
+  <line x1="12" y1="28" x2="52" y2="28" stroke-width="3.5"/>
+  <!-- Strata/layer lines -->
+  <line x1="15" y1="36" x2="49" y2="36" stroke-width="1.6"/>
+  <line x1="17" y1="44" x2="47" y2="44" stroke-width="1.6"/>
+  <!-- Small rocks on top -->
+  <path d="M 28 28 L 28 22 Q 32 17 36 22 L 36 28" stroke-width="1.8"/>
+  <path d="M 36 28 L 36 24 Q 38 21 40 24 L 40 28" stroke-width="1.5"/>
+</svg>

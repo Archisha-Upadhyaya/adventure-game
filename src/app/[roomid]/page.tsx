@@ -261,6 +261,8 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
   const regionImagesRef = useRef<Record<string, HTMLImageElement>>({});
   const [regionImagesReady, setRegionImagesReady] = useState(false);
+  const cartographyImagesRef = useRef<Record<string, HTMLImageElement>>({});
+  const [cartographyReady, setCartographyReady] = useState(false);
   useEffect(() => {
     const types = ["forest","village","shrine","frozen","desert","swamp","plateau","volcano","beach","mountains","hilly"];
     let loaded = 0;
@@ -273,6 +275,33 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       };
       img.onerror = () => { loaded++; if (loaded === types.length) setRegionImagesReady(true); };
       img.src = `/regions/${type}.svg`;
+    });
+  }, []);
+
+  // Load Kenney cartography icons + parchment texture
+  useEffect(() => {
+    // Maps region type → file in /public/cartography/ (png or svg)
+    const CARTO_FILES: Record<string, string> = {
+      parchment: "parchment.png",
+      forest:    "forest.png",
+      village:   "village.png",
+      shrine:    "shrine.svg",
+      frozen:    "frozen.svg",
+      desert:    "desert.png",
+      swamp:     "swamp.svg",
+      plateau:   "plateau.svg",
+      volcano:   "volcano.png",
+      beach:     "beach.png",
+      mountains: "mountains.png",
+      hilly:     "hilly.svg",
+    };
+    const keys = Object.keys(CARTO_FILES);
+    let loaded = 0;
+    keys.forEach((key) => {
+      const img = new Image();
+      img.onload = () => { cartographyImagesRef.current[key] = img; loaded++; if (loaded === keys.length) setCartographyReady(true); };
+      img.onerror = () => { loaded++; if (loaded === keys.length) setCartographyReady(true); };
+      img.src = `/cartography/${CARTO_FILES[key]}`;
     });
   }, []);
 
@@ -791,11 +820,15 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
     ctx.clearRect(0, 0, W, H);
 
-    // Scale and translate to fit the hex grid
-    const mapMinX = 140, mapMaxX = 1020, mapMinY = 25, mapMaxY = 585;
+    // Compute map bounds dynamically from actual region data
+    let mapMinX = Infinity, mapMaxX = -Infinity, mapMinY = Infinity, mapMaxY = -Infinity;
+    regions.forEach((r) => r.boundings.forEach((p) => {
+      mapMinX = Math.min(mapMinX, p.x); mapMaxX = Math.max(mapMaxX, p.x);
+      mapMinY = Math.min(mapMinY, p.y); mapMaxY = Math.max(mapMaxY, p.y);
+    }));
     const mapW = mapMaxX - mapMinX;
     const mapH = mapMaxY - mapMinY;
-    const padding = 40;
+    const padding = 12; // minimal padding — map fills as much screen as possible
     const scaleX = (W - padding * 2) / mapW;
     const scaleY = (H - padding * 2) / mapH;
     const scale = Math.min(scaleX, scaleY);
@@ -823,64 +856,82 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       ctx.stroke();
     }
 
-    // Draw terrain SVG icons clipped to each region polygon
+    // ── CARTOGRAPHY MAP RENDERING ──────────────────────────────────────────
+    const parchImg = cartographyImagesRef.current["parchment"];
+
+    // Unified parchment-ink overlays — all warm sepia, barely distinguishable.
+    // Icons carry the terrain identity; color just adds the faintest ink shading.
+    const terrainOverlay: Record<string, string> = {
+      forest:    "rgba( 70,  65, 35, 0.13)",
+      village:   "rgba( 90,  65, 30, 0.09)",
+      shrine:    "rgba( 75,  60, 45, 0.11)",
+      frozen:    "rgba( 80,  80, 88, 0.10)",
+      desert:    "rgba(100,  72, 28, 0.12)",
+      swamp:     "rgba( 58,  68, 38, 0.14)",
+      plateau:   "rgba( 85,  68, 42, 0.11)",
+      volcano:   "rgba( 90,  58, 38, 0.13)",
+      beach:     "rgba( 68,  80, 75, 0.09)",
+      mountains: "rgba( 72,  72, 80, 0.11)",
+      hilly:     "rgba( 72,  75, 40, 0.11)",
+    };
+
+    // 1. Parchment fill clipped to each polygon
     regions.forEach((region) => {
       const pts = region.boundings;
-      const xs = pts.map((p) => p.x);
-      const ys = pts.map((p) => p.y);
-      const bboxX = Math.min(...xs);
-      const bboxY = Math.min(...ys);
-      const bboxW = Math.max(...xs) - bboxX;
-      const bboxH = Math.max(...ys) - bboxY;
-      const img = regionImagesRef.current[region.type];
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      if (img && img.complete && img.naturalWidth > 0) {
-        ctx.clip();
-        ctx.drawImage(img, bboxX, bboxY, bboxW, bboxH);
+      ctx.clip();
+      if (parchImg?.complete && parchImg.naturalWidth > 0) {
+        // Draw the full parchment sheet (covers whole map) — only visible inside clip
+        ctx.drawImage(parchImg, mapMinX - 20, mapMinY - 20, mapW + 40, mapH + 40);
       } else {
-        // Fallback solid fill until images load
-        ctx.fillStyle = "#2d5a27";
+        ctx.fillStyle = "#e8d5a0";
         ctx.fill();
       }
+      // Terrain-coloured overlay on top of parchment
+      const baseOverlay = terrainOverlay[region.type] || "rgba(120,100,60,0.28)";
+      ctx.fillStyle = baseOverlay;
+      ctx.fill();
       ctx.restore();
     });
 
-    // Subtle edge-darkening vignette per region
-    regions.forEach((region) => {
-      const pts = region.boundings;
-      const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, 70);
-      gradient.addColorStop(0, "rgba(255,255,255,0.03)");
-      gradient.addColorStop(1, "rgba(0,0,0,0.18)");
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-    });
-
-    // Type-colored overlay
+    // 2. Hover / selection / player-region highlight
     regions.forEach((region) => {
       const pts = region.boundings;
       const isHov = hoveredRegion?.id === region.id;
       const isSel = selectedRegion?.id === region.id;
       const isPlayerR = currentPlayer?.region_id === region.id;
-      const color = typeColors[region.type] || "#71717a";
+      if (!isHov && !isSel && !isPlayerR) return;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.fillStyle = isSel ? color + "66" : isHov || isPlayerR ? color + "44" : color + "18";
+      ctx.fillStyle = isSel
+        ? "rgba(255,255,255,0.28)"
+        : isPlayerR
+        ? "rgba(255,215,0,0.22)"
+        : "rgba(255,255,255,0.16)";
       ctx.fill();
     });
 
-    // Region borders
+    // 3. Single centred icon per region
+    regions.forEach((region) => {
+      const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
+      const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
+      const icon = cartographyImagesRef.current[region.type];
+      if (!icon?.complete || !icon.naturalWidth) return;
+      const iw = 52;
+      const ih = Math.round((icon.naturalHeight / icon.naturalWidth) * iw);
+      ctx.save();
+      ctx.globalAlpha = 0.80;
+      ctx.drawImage(icon, cx - iw / 2, cy - ih / 2 - 8, iw, ih);
+      ctx.restore();
+    });
+
+    // 4. Region borders — ink/quill style
     regions.forEach((region) => {
       const pts = region.boundings;
       const isHov = hoveredRegion?.id === region.id;
@@ -890,32 +941,33 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.strokeStyle = isSel ? "#ffffff" : isPlayerR ? "#ffd700" : isHov ? "#ffd700" : "#5c4a32";
-      ctx.lineWidth = isSel ? 3 : isPlayerR ? 2.5 : isHov ? 2 : 1.2;
+      ctx.strokeStyle = isSel ? "#c8861a" : isPlayerR ? "#b8730a" : isHov ? "#9a6010" : "#5c3d18";
+      ctx.lineWidth   = isSel ? 2.8 : isPlayerR ? 2.2 : isHov ? 1.8 : 1.0;
       ctx.stroke();
     });
 
-    // Region names
+    // 5. Region names — cartographic serif labels
     regions.forEach((region) => {
       const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
       const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
       const isHov = hoveredRegion?.id === region.id;
       const isSel = selectedRegion?.id === region.id;
       const isPlayerR = currentPlayer?.region_id === region.id;
-
-      const nameWidth = ctx.measureText(region.name).width;
-      ctx.fillStyle = "rgba(0,0,0,0.5)";
-      ctx.font = `bold ${isSel || isPlayerR ? 11 : isHov ? 10.5 : 9}px sans-serif`;
+      const fontSize = isSel || isPlayerR ? 9.5 : isHov ? 9 : 8;
+      ctx.font = `bold italic ${fontSize}px Georgia, "Times New Roman", serif`;
       ctx.textAlign = "center";
-      ctx.fillRect(cx - nameWidth / 2 - 3, cy + 16, nameWidth + 6, 14);
-      ctx.fillStyle = isSel || isPlayerR ? "#ffffff" : isHov ? "#ffd700" : "#e5e7eb";
-      ctx.fillText(region.name, cx, cy + 23);
+      // Parchment-colour halo for legibility over the icon
+      ctx.shadowColor = "rgba(232,208,158,0.95)";
+      ctx.shadowBlur = 5;
+      ctx.fillStyle = isSel || isPlayerR ? "#7a3200" : isHov ? "#6a2800" : "#3e1a00";
+      ctx.fillText(region.name.toUpperCase(), cx, cy + 28);
+      ctx.shadowBlur = 0;
     });
 
-    // Draw connections/roads between adjacent regions
-    ctx.strokeStyle = "rgba(139,105,20,0.4)";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 4]);
+    // 6. Paths between adjacent regions — dotted cartographic roads
+    ctx.strokeStyle = "rgba(80,50,10,0.35)";
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([3, 5]);
     const drawnPairs = new Set<string>();
     regions.forEach((region) => {
       const c1 = { x: region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length, y: region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length };
@@ -1014,7 +1066,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }
     }
 
-    // Draw player tokens
+    // Draw player tokens — colored dots with role outline
     if (gameState) {
       gameState.players.forEach((player) => {
         if (!player.region_id || player.hp <= 0) return;
@@ -1023,27 +1075,23 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
         const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
         const color = getPlayerColor(player);
-
         const sameRegionPlayers = gameState.players.filter((p) => p.region_id === player.region_id);
         const idx = sameRegionPlayers.findIndex((p) => p.id === player.id);
         const pOffsetX = (idx - (sameRegionPlayers.length - 1) / 2) * 18;
-
         ctx.save();
         ctx.translate(cx + pOffsetX, cy + 10);
-        // Small solid dot in the role's colour, with a dark outline for contrast
         ctx.fillStyle = color;
-        ctx.strokeStyle = "rgba(0,0,0,0.6)";
+        ctx.strokeStyle = "rgba(0,0,0,0.7)";
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(0, 0, 5, 0, Math.PI * 2);
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        // White ring marks the current player's own dot
         if (player.id === currentPlayer?.id) {
           ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(0, 0, 8, 0, Math.PI * 2);
+          ctx.arc(0, 0, 9, 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.restore();
@@ -1052,20 +1100,21 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
     ctx.restore();
 
-    // Title overlay
-    ctx.fillStyle = "#e5e7eb";
-    ctx.font = "bold 24px sans-serif";
+    // Title — cartographic header
     ctx.textAlign = "center";
+    ctx.shadowColor = "rgba(0,0,0,0.55)";
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = "#f5e8c8";
+    ctx.font = `bold 22px Georgia, "Times New Roman", serif`;
     ctx.fillText("SCHATTENREICH", W / 2, 28);
-    ctx.fillStyle = "#9ca3af";
-    ctx.font = "11px sans-serif";
-    ctx.fillText("Click a region to move. Hover for details.", W / 2, 46);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(220,195,150,0.75)";
+    ctx.font = `italic 10px Georgia, serif`;
+    ctx.fillText("Click a region to move · Hover for details", W / 2, 44);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion, regionImagesReady]);
+  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion, cartographyReady]);
 
-  useEffect(() => {
-    drawMap();
-  }, [drawMap]);
+  useEffect(() => { drawMap(); }, [drawMap]);
 
   // Toast when the player enters a quest-relevant region
   const prevRegionRef = useRef<string | null>(null);
@@ -1126,10 +1175,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
       const W = canvas.width;
       const H = canvas.height;
-      const mapMinX = 140, mapMaxX = 1020, mapMinY = 25, mapMaxY = 585;
+      let mapMinX = Infinity, mapMaxX = -Infinity, mapMinY = Infinity, mapMaxY = -Infinity;
+      regions.forEach((r) => r.boundings.forEach((p) => {
+        mapMinX = Math.min(mapMinX, p.x); mapMaxX = Math.max(mapMaxX, p.x);
+        mapMinY = Math.min(mapMinY, p.y); mapMaxY = Math.max(mapMaxY, p.y);
+      }));
       const mapW = mapMaxX - mapMinX;
       const mapH = mapMaxY - mapMinY;
-      const padding = 40;
+      const padding = 12;
       const scaleX = (W - padding * 2) / mapW;
       const scaleY = (H - padding * 2) / mapH;
       const scale = Math.min(scaleX, scaleY);

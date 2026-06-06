@@ -1,0 +1,11 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#2a2a2a" stroke-linecap="round">
+  <!-- Rolling hills silhouette -->
+  <path d="M 4 56 Q 14 38 26 44 Q 38 50 52 32 Q 56 26 60 28 L 60 56 Z" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Small pine tree on far hill -->
+  <line x1="46" y1="44" x2="46" y2="31" stroke-width="2"/>
+  <polygon points="46,19 40,32 52,32" stroke-width="1.8" stroke-linejoin="round"/>
+  <polygon points="46,25 41,37 51,37" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- Small tree on near hill -->
+  <line x1="22" y1="46" x2="22" y2="37" stroke-width="1.8"/>
+  <polygon points="22,30 17,40 27,40" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>
