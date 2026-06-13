@@ -237,7 +237,7 @@ export default function Home() {
     onPick: (r: RoleId) => void;
     disabledRoles?: Set<RoleId>;
   }) => (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-3 gap-2">
       {(Object.keys(ROLES) as RoleId[]).map((roleId) => {
         const role = ROLES[roleId];
         const isSelected = value === roleId;
@@ -247,16 +247,22 @@ export default function Home() {
             key={roleId}
             disabled={isDisabled}
             onClick={() => onPick(roleId)}
-            className={`p-3 rounded-lg border text-left text-sm transition-all ${
+            className={`flex flex-col items-center p-2 rounded-lg border text-center transition-all ${
               isDisabled
                 ? "border-zinc-800 bg-zinc-900/50 opacity-40 cursor-not-allowed"
                 : isSelected
-                ? "border-amber-500 bg-amber-500/20"
-                : "border-zinc-700 bg-zinc-900 hover:border-zinc-500"
+                ? "border-amber-500 bg-amber-500/15 ring-1 ring-amber-500/40"
+                : "border-zinc-700 bg-zinc-900 hover:border-zinc-500 hover:bg-zinc-800"
             }`}
           >
-            <div className="font-bold">{role.name}</div>
-            <div className="text-xs text-zinc-400 truncate">{role.description}</div>
+            <img
+              src={`/sprites/characters/${roleId.toLowerCase()}.png`}
+              alt={role.name}
+              className="h-16 w-auto object-contain mb-1"
+              draggable={false}
+            />
+            <div className="font-bold text-xs leading-tight">{role.name}</div>
+            <div className="text-[10px] text-zinc-400 leading-tight mt-0.5 line-clamp-2">{role.description}</div>
           </button>
         );
       })}

@@ -124,6 +124,126 @@ const regionActionsByType: Record<string, { id: RegionActionId; label: string; c
               { id: "hunt",             label: "Hunt",             category: "get_resources"   }],
 };
 
+
+function drawCharacterSprite(
+  ctx: CanvasRenderingContext2D,
+  role: string,
+  color: string,
+  isSelf: boolean
+) {
+  const skin = "#f4c98a";
+  const ink = "rgba(20,8,0,0.82)";
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (role === "WARRIOR") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-5, -9); ctx.lineTo(-6, 2); ctx.lineTo(6, 2); ctx.lineTo(5, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    for (const ox of [-7, 7]) {
+      ctx.beginPath(); ctx.arc(ox, -9, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, -15, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = skin; ctx.beginPath(); ctx.rect(-2.5, -18, 5, 4.5); ctx.fill();
+    ctx.strokeStyle = "#d0d0d0"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(10, -20); ctx.lineTo(10, 4); ctx.stroke();
+    ctx.strokeStyle = "#888"; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(7, -13); ctx.lineTo(13, -13); ctx.stroke();
+
+  } else if (role === "MAGE") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-4, -9); ctx.lineTo(-7, 2); ctx.lineTo(7, 2); ctx.lineTo(4, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.arc(0, -14, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(0, -27); ctx.lineTo(-5.5, -13); ctx.lineTo(5.5, -13); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -13, 7, 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#c49a40"; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(9, -19); ctx.lineTo(9, 4); ctx.stroke();
+    ctx.shadowColor = "rgba(192,100,255,0.75)"; ctx.shadowBlur = 6;
+    ctx.fillStyle = "#c084fc"; ctx.strokeStyle = ink; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.arc(9, -21, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+
+  } else if (role === "HEALER") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-4, -9); ctx.lineTo(-5.5, 2); ctx.lineTo(5.5, 2); ctx.lineTo(4, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -14, 5, Math.PI, 0, false);
+    ctx.lineTo(5, -9); ctx.lineTo(-5, -9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -14.5, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(0, -3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-2, -5.5); ctx.lineTo(2, -5.5); ctx.stroke();
+    ctx.strokeStyle = "#6db35c"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(8, -19); ctx.lineTo(8, 3); ctx.stroke();
+
+  } else if (role === "ROGUE") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-3.5, -9); ctx.lineTo(-4.5, 2); ctx.lineTo(4.5, 2); ctx.lineTo(3.5, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -14, 5, -Math.PI * 0.85, Math.PI * 0.1, false);
+    ctx.lineTo(4.5, -9); ctx.lineTo(-4.5, -9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.beginPath(); ctx.arc(0, -14, 3.8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#c0c0c0"; ctx.lineWidth = 1.2;
+    ctx.save(); ctx.translate(-8, -9); ctx.rotate(-0.3);
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(0, 4); ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.translate(8, -9); ctx.rotate(0.3);
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(0, 4); ctx.stroke(); ctx.restore();
+
+  } else if (role === "NAVIGATOR") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-5, -9); ctx.lineTo(-6, 2); ctx.lineTo(-2, 0); ctx.lineTo(0, 2);
+    ctx.lineTo(2, 0); ctx.lineTo(6, 2); ctx.lineTo(5, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -14, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#1a3a5c";
+    ctx.beginPath();
+    ctx.moveTo(-9, -13); ctx.lineTo(9, -13); ctx.lineTo(5, -23); ctx.lineTo(0, -21); ctx.lineTo(-5, -23);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#e8d5a0"; ctx.strokeStyle = "#b8730a"; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.arc(0, -3.5, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#b84a0a"; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(0, -6.5); ctx.lineTo(0, -1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-3.5, -3.5); ctx.lineTo(-0.5, -3.5); ctx.stroke();
+
+  } else if (role === "HUNTER") {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-4.5, -9); ctx.lineTo(-5.5, 2); ctx.lineTo(5.5, 2); ctx.lineTo(4.5, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -14, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(0, -18, 5.5, 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#f5dfa0"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(4, -18); ctx.quadraticCurveTo(9, -24, 5, -28); ctx.stroke();
+    ctx.strokeStyle = "#8b4513"; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(-9, -8, 9, -0.45 * Math.PI, 0.45 * Math.PI); ctx.stroke();
+    const bx = -9, by = -8, br = 9, a1 = -0.45 * Math.PI, a2 = 0.45 * Math.PI;
+    ctx.strokeStyle = "#e8e0d0"; ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(bx + br * Math.cos(a1), by + br * Math.sin(a1));
+    ctx.lineTo(bx + br * Math.cos(a2), by + br * Math.sin(a2));
+    ctx.stroke();
+
+  } else {
+    ctx.fillStyle = color; ctx.strokeStyle = ink; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.arc(0, -14, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-4.5, -9); ctx.lineTo(-5, 2); ctx.lineTo(5, 2); ctx.lineTo(4.5, -9);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+
+}
+
 export default function RoomPage({ params }: { params: Promise<{ roomid: string }> }) {
   const { roomid } = use(params);
   const { connected, emit, on } = useSocket();
@@ -261,8 +381,12 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
 
   const regionImagesRef = useRef<Record<string, HTMLImageElement>>({});
   const [regionImagesReady, setRegionImagesReady] = useState(false);
+  const hexTilesRef = useRef<Record<string, HTMLImageElement>>({});
+  const [hexTilesReady, setHexTilesReady] = useState(false);
   const cartographyImagesRef = useRef<Record<string, HTMLImageElement>>({});
   const [cartographyReady, setCartographyReady] = useState(false);
+  const roleSpritesRef = useRef<Record<string, HTMLImageElement>>({});
+  const [roleSpritesReady, setRoleSpritesReady] = useState(false);
   useEffect(() => {
     const types = ["forest","village","shrine","frozen","desert","swamp","plateau","volcano","beach","mountains","hilly"];
     let loaded = 0;
@@ -275,6 +399,18 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       };
       img.onerror = () => { loaded++; if (loaded === types.length) setRegionImagesReady(true); };
       img.src = `/regions/${type}.svg`;
+    });
+  }, []);
+
+  // Load 2d hex tile PNGs for all terrain types
+  useEffect(() => {
+    const types = ["beach","desert","forest","frozen","hilly","mountains","plateau","shrine","swamp","village","volcano"];
+    let loaded = 0;
+    types.forEach((type) => {
+      const img = new Image();
+      img.onload = () => { hexTilesRef.current[type] = img; loaded++; if (loaded === types.length) setHexTilesReady(true); };
+      img.onerror = () => { loaded++; if (loaded === types.length) setHexTilesReady(true); };
+      img.src = `/2d/tile_${type}.png`;
     });
   }, []);
 
@@ -302,6 +438,18 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       img.onload = () => { cartographyImagesRef.current[key] = img; loaded++; if (loaded === keys.length) setCartographyReady(true); };
       img.onerror = () => { loaded++; if (loaded === keys.length) setCartographyReady(true); };
       img.src = `/cartography/${CARTO_FILES[key]}`;
+    });
+  }, []);
+
+  // Load role character sprites from /public/sprites/characters/
+  useEffect(() => {
+    const roles = ["warrior", "mage", "healer", "rogue", "navigator", "hunter"];
+    let loaded = 0;
+    roles.forEach((role) => {
+      const img = new Image();
+      img.onload = () => { roleSpritesRef.current[role] = img; loaded++; if (loaded === roles.length) setRoleSpritesReady(true); };
+      img.onerror = () => { loaded++; if (loaded === roles.length) setRoleSpritesReady(true); };
+      img.src = `/sprites/characters/${role}.png`;
     });
   }, []);
 
@@ -835,6 +983,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     const offsetX = (W - mapW * scale) / 2 - mapMinX * scale;
     const offsetY = (H - mapH * scale) / 2 - mapMinY * scale;
 
+    // Reachable regions for the current player (chess-style move highlighting)
+    let movableIds = new Set<string>();
+    const isPlaying = gameState?.room.status === "playing";
+    const isActivePlayer = localMode || (!!currentTurnPlayerId && currentPlayer?.id === currentTurnPlayerId);
+    if (isPlaying && isActivePlayer && (currentPlayer?.ap ?? 0) > 0 && currentPlayer?.region_id) {
+      movableIds = new Set(getAdjacentRegionIds(currentPlayer.region_id));
+    }
+
     ctx.save();
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
@@ -842,63 +998,57 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     // Blue ocean background
     ctx.fillStyle = "#1a3a5c";
     ctx.fillRect(mapMinX - 100, mapMinY - 100, mapW + 200, mapH + 200);
-
     // Ocean wave texture
     const oceanRng = seededRandom(42);
-    ctx.strokeStyle = "#0f2744";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#0f2744"; ctx.lineWidth = 1;
     for (let i = 0; i < 60; i++) {
       const wx = mapMinX - 80 + oceanRng() * (mapW + 160);
       const wy = mapMinY - 80 + oceanRng() * (mapH + 160);
-      ctx.beginPath();
-      ctx.moveTo(wx, wy);
-      ctx.quadraticCurveTo(wx + 6, wy - 3, wx + 12, wy);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + 6, wy - 3, wx + 12, wy); ctx.stroke();
     }
 
     // ── CARTOGRAPHY MAP RENDERING ──────────────────────────────────────────
     const parchImg = cartographyImagesRef.current["parchment"];
-
-    // Unified parchment-ink overlays — all warm sepia, barely distinguishable.
-    // Icons carry the terrain identity; color just adds the faintest ink shading.
     const terrainOverlay: Record<string, string> = {
-      forest:    "rgba( 70,  65, 35, 0.13)",
-      village:   "rgba( 90,  65, 30, 0.09)",
-      shrine:    "rgba( 75,  60, 45, 0.11)",
-      frozen:    "rgba( 80,  80, 88, 0.10)",
-      desert:    "rgba(100,  72, 28, 0.12)",
-      swamp:     "rgba( 58,  68, 38, 0.14)",
-      plateau:   "rgba( 85,  68, 42, 0.11)",
-      volcano:   "rgba( 90,  58, 38, 0.13)",
-      beach:     "rgba( 68,  80, 75, 0.09)",
-      mountains: "rgba( 72,  72, 80, 0.11)",
-      hilly:     "rgba( 72,  75, 40, 0.11)",
+      forest:    "rgba( 70, 65, 35, 0.13)",
+      village:   "rgba( 90, 65, 30, 0.09)",
+      shrine:    "rgba( 75, 60, 45, 0.11)",
+      frozen:    "rgba( 80, 80, 88, 0.10)",
+      desert:    "rgba(100, 72, 28, 0.12)",
+      swamp:     "rgba( 58, 68, 38, 0.14)",
+      plateau:   "rgba( 85, 68, 42, 0.11)",
+      volcano:   "rgba( 90, 58, 38, 0.13)",
+      beach:     "rgba( 68, 80, 75, 0.09)",
+      mountains: "rgba( 72, 72, 80, 0.11)",
+      hilly:     "rgba( 72, 75, 40, 0.11)",
     };
 
-    // 1. Parchment fill clipped to each polygon
+    // 1. Hex tile fill clipped to each polygon (falls back to parchment if tile not loaded)
     regions.forEach((region) => {
       const pts = region.boundings;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
+      const rcx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+      const rcy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+      ctx.save(); ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.closePath();
-      ctx.clip();
-      if (parchImg?.complete && parchImg.naturalWidth > 0) {
-        // Draw the full parchment sheet (covers whole map) — only visible inside clip
-        ctx.drawImage(parchImg, mapMinX - 20, mapMinY - 20, mapW + 40, mapH + 40);
+      ctx.closePath(); ctx.clip();
+      const tile = hexTilesRef.current[region.type];
+      if (tile?.complete && tile.naturalWidth > 0) {
+        const hexW = 130, hexH = 150;
+        const scale = Math.max(hexW / tile.naturalWidth, hexH / tile.naturalHeight);
+        const dw = tile.naturalWidth * scale, dh = tile.naturalHeight * scale;
+        ctx.drawImage(tile, rcx - dw / 2, rcy - dh / 2, dw, dh);
       } else {
-        ctx.fillStyle = "#e8d5a0";
-        ctx.fill();
+        if (parchImg?.complete && parchImg.naturalWidth > 0) {
+          ctx.drawImage(parchImg, mapMinX - 20, mapMinY - 20, mapW + 40, mapH + 40);
+        } else { ctx.fillStyle = "#e8d5a0"; ctx.fill(); }
+        const baseOverlay = terrainOverlay[region.type] || "rgba(120,100,60,0.28)";
+        ctx.fillStyle = baseOverlay; ctx.fill();
       }
-      // Terrain-coloured overlay on top of parchment
-      const baseOverlay = terrainOverlay[region.type] || "rgba(120,100,60,0.28)";
-      ctx.fillStyle = baseOverlay;
-      ctx.fill();
       ctx.restore();
     });
 
-    // 2. Hover / selection / player-region highlight
+    // 2. Hover / selection / player-region highlight (no fill for movable — border only)
     regions.forEach((region) => {
       const pts = region.boundings;
       const isHov = hoveredRegion?.id === region.id;
@@ -917,33 +1067,31 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       ctx.fill();
     });
 
-    // 3. Single centred icon per region
-    regions.forEach((region) => {
-      const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
-      const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
-      const icon = cartographyImagesRef.current[region.type];
-      if (!icon?.complete || !icon.naturalWidth) return;
-      const iw = 52;
-      const ih = Math.round((icon.naturalHeight / icon.naturalWidth) * iw);
-      ctx.save();
-      ctx.globalAlpha = 0.80;
-      ctx.drawImage(icon, cx - iw / 2, cy - ih / 2 - 8, iw, ih);
-      ctx.restore();
-    });
 
-    // 4. Region borders — ink/quill style
+    // 4. Region borders — only for special states; no base border so regions are seamless
     regions.forEach((region) => {
       const pts = region.boundings;
       const isHov = hoveredRegion?.id === region.id;
       const isSel = selectedRegion?.id === region.id;
       const isPlayerR = currentPlayer?.region_id === region.id;
+      const isMovable = movableIds.has(region.id);
+      if (!isHov && !isSel && !isPlayerR && !isMovable) return;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.strokeStyle = isSel ? "#c8861a" : isPlayerR ? "#b8730a" : isHov ? "#9a6010" : "#5c3d18";
-      ctx.lineWidth   = isSel ? 2.8 : isPlayerR ? 2.2 : isHov ? 1.8 : 1.0;
+      if (isMovable && !isPlayerR && !isSel) {
+        ctx.shadowColor = "rgba(80,255,80,0.80)";
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = isHov ? "rgba(150,255,90,1.0)" : "rgba(90,230,70,0.90)";
+        ctx.lineWidth = isHov ? 2.5 : 2.0;
+      } else {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = isSel ? "#c8861a" : isPlayerR ? "#b8730a" : "#9a6010";
+        ctx.lineWidth = isSel ? 2.8 : isPlayerR ? 2.2 : 1.8;
+      }
       ctx.stroke();
+      ctx.shadowBlur = 0;
     });
 
     // 5. Region names — cartographic serif labels
@@ -956,46 +1104,12 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       const fontSize = isSel || isPlayerR ? 9.5 : isHov ? 9 : 8;
       ctx.font = `bold italic ${fontSize}px Georgia, "Times New Roman", serif`;
       ctx.textAlign = "center";
-      // Parchment-colour halo for legibility over the icon
-      ctx.shadowColor = "rgba(232,208,158,0.95)";
-      ctx.shadowBlur = 5;
+      ctx.shadowColor = "rgba(232,208,158,0.95)"; ctx.shadowBlur = 5;
       ctx.fillStyle = isSel || isPlayerR ? "#7a3200" : isHov ? "#6a2800" : "#3e1a00";
       ctx.fillText(region.name.toUpperCase(), cx, cy + 28);
       ctx.shadowBlur = 0;
     });
 
-    // 6. Paths between adjacent regions — dotted cartographic roads
-    ctx.strokeStyle = "rgba(80,50,10,0.35)";
-    ctx.lineWidth = 0.9;
-    ctx.setLineDash([3, 5]);
-    const drawnPairs = new Set<string>();
-    regions.forEach((region) => {
-      const c1 = { x: region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length, y: region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length };
-      regions.forEach((other) => {
-        if (region.id >= other.id) return;
-        const c2 = { x: other.boundings.reduce((s, p) => s + p.x, 0) / other.boundings.length, y: other.boundings.reduce((s, p) => s + p.y, 0) / other.boundings.length };
-        let sharesEdge = false;
-        for (const p1 of region.boundings) {
-          for (const p2 of other.boundings) {
-            const dx = p1.x - p2.x;
-            const dy = p1.y - p2.y;
-            if (Math.sqrt(dx * dx + dy * dy) < 5) { sharesEdge = true; break; }
-          }
-          if (sharesEdge) break;
-        }
-        if (sharesEdge) {
-          const key = `${region.id}-${other.id}`;
-          if (!drawnPairs.has(key)) {
-            drawnPairs.add(key);
-            ctx.beginPath();
-            ctx.moveTo(c1.x, c1.y);
-            ctx.lineTo(c2.x, c2.y);
-            ctx.stroke();
-          }
-        }
-      });
-    });
-    ctx.setLineDash([]);
 
     // Draw treasure chest on the revealed treasure region
     if (treasureRegion) {
@@ -1066,7 +1180,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
       }
     }
 
-    // Draw player tokens — colored dots with role outline
+    // Draw player characters — SVG sprites, falling back to canvas drawing
     if (gameState) {
       gameState.players.forEach((player) => {
         if (!player.region_id || player.hp <= 0) return;
@@ -1074,25 +1188,20 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
         if (!region) return;
         const cx = region.boundings.reduce((s, p) => s + p.x, 0) / region.boundings.length;
         const cy = region.boundings.reduce((s, p) => s + p.y, 0) / region.boundings.length;
-        const color = getPlayerColor(player);
-        const sameRegionPlayers = gameState.players.filter((p) => p.region_id === player.region_id);
+        const sameRegionPlayers = gameState.players.filter((p) => p.region_id === player.region_id && p.hp > 0);
         const idx = sameRegionPlayers.findIndex((p) => p.id === player.id);
-        const pOffsetX = (idx - (sameRegionPlayers.length - 1) / 2) * 18;
+        const pOffsetX = (idx - (sameRegionPlayers.length - 1) / 2) * 22;
+        const isSelf = player.id === currentPlayer?.id;
         ctx.save();
-        ctx.translate(cx + pOffsetX, cy + 10);
-        ctx.fillStyle = color;
-        ctx.strokeStyle = "rgba(0,0,0,0.7)";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        if (player.id === currentPlayer?.id) {
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, 9, 0, Math.PI * 2);
-          ctx.stroke();
+        ctx.translate(cx + pOffsetX, cy + 8);
+        const roleLower = (player.role || "").toLowerCase();
+        const sprite = roleSpritesRef.current[roleLower];
+        if (sprite?.complete && sprite.naturalWidth > 0) {
+          const sh = 48;
+          const sw = Math.round((sprite.naturalWidth / sprite.naturalHeight) * sh);
+          ctx.drawImage(sprite, -sw / 2, -sh, sw, sh);
+        } else {
+          drawCharacterSprite(ctx, player.role || "", getPlayerColor(player), isSelf);
         }
         ctx.restore();
       });
@@ -1112,7 +1221,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
     ctx.font = `italic 10px Georgia, serif`;
     ctx.fillText("Click a region to move · Hover for details", W / 2, 44);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion, cartographyReady]);
+  }, [regions, hoveredRegion, selectedRegion, currentPlayer, gameState, treasureRegion, cartographyReady, hexTilesReady, currentTurnPlayerId, localMode, roleSpritesReady]);
 
   useEffect(() => { drawMap(); }, [drawMap]);
 
@@ -1752,7 +1861,9 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
           <div className="bg-zinc-900/80 backdrop-blur-md border border-zinc-700 rounded-xl p-6 max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto">
             <h2 className="text-2xl font-bold text-center mb-4">📜 Quest Log</h2>
             <div className="space-y-3">
-              {(gameState.quests ?? []).map((quest: QuestInstance) => {
+              {(gameState.quests ?? []).filter((quest: QuestInstance) =>
+                (currentPlayer.quest_states ?? []).some((s) => s.quest_id === quest.id)
+              ).map((quest: QuestInstance) => {
                 const state = (currentPlayer.quest_states ?? []).find((s) => s.quest_id === quest.id);
                 const isAccepted = state?.status === "accepted";
                 const isComplete = state?.status === "completed";
@@ -1766,7 +1877,7 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   const region = (regionsData.regions as any[]).find((r: any) => r.id === regionId);
                   if (!region) return "";
                   const c = region.center;
-                  const ns = c.y < 230 ? "north" : c.y > 380 ? "south" : "";
+                  const ns = c.y < 305 ? "north" : c.y > 530 ? "south" : "";
                   const ew = c.x < 450 ? "west" : c.x > 720 ? "east" : "";
                   return `${ns}${ns && ew ? "-" : ""}${ew}` || "central";
                 }
@@ -1787,21 +1898,18 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                   <div key={quest.id} className={`rounded border p-3 ${
                     isComplete ? "border-emerald-800/40 bg-emerald-950/20"
                     : isAccepted ? "border-amber-800/40 bg-amber-950/20"
-                    : isRejected ? "border-red-800/40 bg-red-950/20"
-                    : "border-zinc-700/30 bg-zinc-900/30 opacity-60"
+                    : "border-red-800/40 bg-red-950/20"
                   }`}>
                     <div className="flex items-center justify-between">
                       <span className={`text-sm font-medium ${
-                        isComplete ? "text-emerald-300" : isAccepted ? "text-amber-200" : isRejected ? "text-red-400" : "text-zinc-400"
+                        isComplete ? "text-emerald-300" : isAccepted ? "text-amber-200" : "text-red-400"
                       }`}>{quest.title}</span>
                       {isComplete ? (
                         <span className="text-[10px] text-emerald-500">✓ Done</span>
                       ) : isAccepted ? (
                         <span className="text-[10px] text-zinc-500">Stage {stage}/2</span>
-                      ) : isRejected ? (
-                        <span className="text-[10px] text-red-500">✗ Rejected</span>
                       ) : (
-                        <span className="text-[10px] text-zinc-600">Undiscovered</span>
+                        <span className="text-[10px] text-red-500">✗ Rejected</span>
                       )}
                     </div>
                     {!isRejected && !isComplete && (
@@ -1834,9 +1942,6 @@ export default function RoomPage({ params }: { params: Promise<{ roomid: string 
                     )}
                     {isRejected && (
                       <p className="text-xs text-red-400/60 mt-1">Quest declined.</p>
-                    )}
-                    {!state && (
-                      <p className="text-xs text-zinc-500 mt-1">Visit the quest giver to begin this quest.</p>
                     )}
                   </div>
                 );
