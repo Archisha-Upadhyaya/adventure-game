@@ -4,11 +4,19 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ROLES } from "@/data/game-rules";
 import type { RoleId, RoomMode } from "@/types/game";
+import { FantasyVista } from "@/components/ui/FantasyVista";
+import { HeroShowcase, RoleSelect } from "@/components/ui/RoleCard";
+import { IconGlyph, type GlyphName } from "@/components/ui/IconGlyph";
+import { Portrait } from "@/components/ui/Portrait";
+import { ROLE_THEME } from "@/components/ui/roles";
+import { Astrolabe } from "@/components/ui/Astrolabe";
 
 interface RosterEntry {
   username: string;
   role: RoleId;
 }
+
+type Tab = "create" | "join" | "local";
 
 export default function Home() {
   const router = useRouter();
@@ -27,6 +35,8 @@ export default function Home() {
   const [worldStep, setWorldStep] = useState(0);
 
   const takenRoles = new Set(roster.map((r) => r.role));
+  const takenBy: Partial<Record<RoleId, string>> = {};
+  roster.forEach((r) => (takenBy[r.role] = r.username));
 
   const worldSteps = [
     "Mapping the Schattenreich...",
@@ -185,274 +195,337 @@ export default function Home() {
     }
   };
 
+  // ── Tab navigation (presentation over the existing mode / roomMode state) ──
+  const activeTab: Tab = mode === "join" ? "join" : roomMode === "local" ? "local" : "create";
+  const goTab = (t: Tab) => {
+    if (t === "join") {
+      setMode("join");
+    } else {
+      setMode("create");
+      setRoomMode(t === "local" ? "local" : "online");
+    }
+    setError("");
+  };
+  const goMenu = () => {
+    setMode("menu");
+    setError("");
+  };
+
   // World building loading screen
   if (worldBuilding) {
+    const progress = ((worldStep + 1) / worldSteps.length) * 100;
     return (
-      <div className="flex flex-col flex-1 items-center justify-center bg-zinc-950 text-zinc-100 font-sans p-8">
-        <div className="text-center">
-          {/* Animated compass spinner */}
-          <div className="relative w-24 h-24 mx-auto mb-8">
-            <div className="absolute inset-0 border-2 border-amber-600/30 rounded-full" />
-            <div className="absolute inset-0 border-2 border-transparent border-t-amber-500 rounded-full animate-spin" />
-            <div className="absolute inset-3 border-2 border-transparent border-b-amber-400/50 rounded-full animate-spin" style={{ animationDirection: "reverse", animationDuration: "1.5s" }} />
-            <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-amber-500 text-2xl">?</span>
-            </div>
-          </div>
+      <div className="relative flex min-h-screen flex-1 flex-col items-center justify-center overflow-hidden bg-ink p-6 text-parchment">
+        <FantasyVista dim={0.55} />
+        <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center animate-fade-up">
+          <Astrolabe size={150} />
 
-          <h2 className="text-2xl font-bold mb-2 text-amber-400">Setting Up The World</h2>
-          <p className="text-zinc-500 text-sm mb-8">The Schattenreich is being shaped...</p>
+          <h2 className="mt-8 font-display text-3xl font-bold text-gilded sm:text-4xl">Setting Up The World</h2>
+          <p className="mt-2 italic text-parchment-dim">The Schattenreich is being shaped...</p>
 
-          {/* Step progress */}
-          <div className="w-80 space-y-2">
-            {worldSteps.map((step, i) => (
+          <div className="panel-ornate mt-8 w-full px-6 py-5 text-left">
+            <ul className="space-y-2.5">
+              {worldSteps.map((step, i) => {
+                const done = i < worldStep;
+                const current = i === worldStep;
+                return (
+                  <li
+                    key={i}
+                    className={`flex items-center gap-3 transition-all duration-500 ${
+                      done ? "text-gold" : current ? "text-parchment" : "text-parchment-dim/30"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                        done ? "border-gold bg-gold/20" : current ? "border-gold-bright animate-glow-pulse" : "border-parchment-dim/20"
+                      }`}
+                    >
+                      {done ? (
+                        <IconGlyph name="check" className="h-3 w-3" strokeWidth={3} />
+                      ) : current ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-gold-bright shadow-[0_0_8px_#f0a14a80]" />
+                      ) : null}
+                    </span>
+                    <span className={current ? "font-semibold" : ""}>{step}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-black/60 shadow-[inset_0_0_0_1px_rgba(212,162,76,0.3)]">
               <div
-                key={i}
-                className={`flex items-center gap-3 text-sm transition-all duration-300 ${
-                  i < worldStep
-                    ? "text-amber-400"
-                    : i === worldStep
-                    ? "text-zinc-200"
-                    : "text-zinc-700"
-                }`}
+                className="relative h-full rounded-full transition-[width] duration-500 ease-out"
+                style={{ width: `${progress}%`, background: "linear-gradient(90deg, #8a5a1c, #d4a24c, #f3d27a)" }}
               >
-                <span className="w-4 text-center">
-                  {i < worldStep ? "~" : i === worldStep ? "*" : " "}
-                </span>
-                <span>{step}</span>
+                <div className="bar-shimmer" />
               </div>
-            ))}
+            </div>
           </div>
         </div>
       </div>
     );
   }
 
-  const RoleGrid = ({
-    value,
-    onPick,
-    disabledRoles,
-  }: {
-    value: RoleId | null;
-    onPick: (r: RoleId) => void;
-    disabledRoles?: Set<RoleId>;
-  }) => (
-    <div className="grid grid-cols-3 gap-2">
-      {(Object.keys(ROLES) as RoleId[]).map((roleId) => {
-        const role = ROLES[roleId];
-        const isSelected = value === roleId;
-        const isDisabled = disabledRoles?.has(roleId) ?? false;
-        return (
-          <button
-            key={roleId}
-            disabled={isDisabled}
-            onClick={() => onPick(roleId)}
-            className={`flex flex-col items-center p-2 rounded-lg border text-center transition-all ${
-              isDisabled
-                ? "border-zinc-800 bg-zinc-900/50 opacity-40 cursor-not-allowed"
-                : isSelected
-                ? "border-amber-500 bg-amber-500/15 ring-1 ring-amber-500/40"
-                : "border-zinc-700 bg-zinc-900 hover:border-zinc-500 hover:bg-zinc-800"
-            }`}
-          >
-            <img
-              src={`/sprites/characters/${roleId.toLowerCase()}.png`}
-              alt={role.name}
-              className="h-16 w-auto object-contain mb-1"
-              draggable={false}
-            />
-            <div className="font-bold text-xs leading-tight">{role.name}</div>
-            <div className="text-[10px] text-zinc-400 leading-tight mt-0.5 line-clamp-2">{role.description}</div>
-          </button>
-        );
-      })}
-    </div>
-  );
+  const tabs: { id: Tab; label: string; icon: GlyphName; hint: string }[] = [
+    { id: "create", label: "Create Realm", icon: "crown", hint: "Each player joins from their own device with the room code." },
+    { id: "join", label: "Join Realm", icon: "door", hint: "Enter the code your host shared to join their party." },
+    { id: "local", label: "Local Hotseat", icon: "users", hint: "Everyone plays on this one device, taking turns (hotseat)." },
+  ];
 
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-950 text-zinc-100 font-sans p-8">
-      <div className="text-center mb-12">
-        <h1 className="text-5xl font-bold mb-3 tracking-tight">SCHATTENREICH</h1>
-        <p className="text-zinc-400 text-lg">A Multiplayer Fantasy Adventure</p>
+    <div className="relative flex min-h-screen flex-1 flex-col overflow-x-hidden bg-ink text-parchment">
+      <div className="fixed inset-0">
+        <FantasyVista />
       </div>
 
-      {mode === "menu" && (
-        <div className="flex flex-col gap-4 w-80">
-          <button
-            onClick={() => setMode("create")}
-            className="w-full py-3 px-6 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg transition-colors"
-          >
-            Create Room
-          </button>
-          <button
-            onClick={() => setMode("join")}
-            className="w-full py-3 px-6 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-semibold rounded-lg border border-zinc-700 transition-colors"
-          >
-            Join Room
-          </button>
-        </div>
-      )}
-
-      {mode === "create" && (
-        <div className="flex flex-col gap-4 w-96">
-          {/* Online / Local toggle */}
-          <div className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-700 bg-zinc-900 p-1">
-            {(["online", "local"] as RoomMode[]).map((m) => (
-              <button
-                key={m}
-                onClick={() => {
-                  setRoomMode(m);
-                  setError("");
-                }}
-                className={`rounded-md py-2 text-sm font-semibold capitalize transition-colors ${
-                  roomMode === m ? "bg-amber-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {m === "online" ? "🌐 Online" : "🛋️ Local"}
-              </button>
-            ))}
+      <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 pb-16 pt-12 sm:pt-16">
+        {/* ── Logo ── */}
+        <header className="mb-10 text-center animate-rise-fade">
+          <div className="mb-3 flex items-center justify-center gap-3 text-gold/70">
+            <span className="h-px w-10 bg-gradient-to-r from-transparent to-gold/70 sm:w-20" />
+            <IconGlyph name="sparkle" className="h-3.5 w-3.5" />
+            <span className="font-display text-[0.65rem] uppercase tracking-[0.5em] text-gold/80">The Shadow Realm</span>
+            <IconGlyph name="sparkle" className="h-3.5 w-3.5" />
+            <span className="h-px w-10 bg-gradient-to-l from-transparent to-gold/70 sm:w-20" />
           </div>
-          <p className="text-center text-xs text-zinc-500 -mt-2">
-            {roomMode === "online"
-              ? "Each player joins from their own device with the room code."
-              : "Everyone plays on this one device, taking turns (hotseat)."}
+          <h1
+            data-text="SCHATTENREICH"
+            className="shimmer-sweep text-gilded font-display font-black leading-none tracking-[0.08em]"
+            style={{ fontSize: "clamp(2.1rem, 9vw, 6.2rem)" }}
+          >
+            SCHATTENREICH
+          </h1>
+          <p className="mt-4 font-display text-sm uppercase tracking-[0.35em] text-parchment-dim sm:text-base">
+            A Multiplayer Fantasy Adventure
           </p>
+          <p className="mt-2 text-lg italic text-parchment/70">Gather your party. Brave the dark. Slay the beast. Claim the treasure.</p>
+        </header>
 
-          {roomMode === "online" ? (
-            <>
-              <input
-                type="text"
-                placeholder="Your username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full py-3 px-4 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-                maxLength={20}
-              />
-              <div>
-                <p className="text-zinc-400 text-sm mb-2">Choose your role:</p>
-                <RoleGrid value={selectedRole} onPick={setSelectedRole} />
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {/* Current roster */}
-              {roster.length > 0 && (
-                <div className="rounded-lg border border-zinc-700 bg-zinc-900/60 p-2">
-                  <p className="mb-1 px-1 text-[10px] uppercase tracking-wider text-zinc-500">
-                    Players ({roster.length})
-                  </p>
-                  <div className="space-y-1">
-                    {roster.map((r, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between rounded-md bg-zinc-800/70 px-3 py-1.5 text-sm"
-                      >
-                        <span className="font-medium">{r.username}</span>
-                        <span className="flex items-center gap-2">
-                          <span className="text-xs text-amber-300">{ROLES[r.role].name}</span>
-                          <button
-                            onClick={() => setRoster((prev) => prev.filter((_, j) => j !== i))}
-                            className="text-zinc-500 hover:text-red-400"
-                            title="Remove"
-                          >
-                            ✕
-                          </button>
-                        </span>
-                      </div>
-                    ))}
+        {/* ── Title menu ── */}
+        {mode === "menu" && (
+          <>
+            <div className="grid w-full max-w-3xl grid-cols-1 gap-4 sm:grid-cols-3 animate-fade-up" style={{ animationDelay: "150ms" }}>
+              {tabs.map((t, i) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => goTab(t.id)}
+                  className={`group panel-ornate flex flex-col items-center gap-2 px-5 py-6 text-center transition-all duration-300 hover:-translate-y-1 hover:border-gold-bright/70 ${
+                    i === 0 ? "ring-1 ring-gold/40" : ""
+                  }`}
+                >
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full border border-gold/50 bg-[radial-gradient(circle,rgba(212,162,76,0.14),transparent_70%)] text-gold-bright transition-transform duration-300 group-hover:scale-110 group-hover:shadow-[0_0_24px_-2px_rgba(240,161,74,0.4)]">
+                    <IconGlyph name={t.icon} className="h-7 w-7" />
+                  </span>
+                  <span className="font-display text-lg font-bold tracking-[0.08em] text-gold-bright">{t.label}</span>
+                  <span className="text-sm leading-snug text-parchment-dim">{t.hint}</span>
+                </button>
+              ))}
+            </div>
+
+            <section className="mt-14 w-full">
+              <h2 className="heading-flourish mb-5 text-[0.75rem]">Choose from six heroes</h2>
+              <HeroShowcase />
+            </section>
+          </>
+        )}
+
+        {/* ── Create / Join / Local panel ── */}
+        {mode !== "menu" && (
+          <div className="panel-ornate w-full max-w-3xl animate-fade-up">
+            {/* tabs */}
+            <div className="flex border-b border-gold/20">
+              {tabs.map((t) => {
+                const on = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => goTab(t.id)}
+                    className={`relative flex flex-1 items-center justify-center gap-2 px-2 py-3.5 font-display text-[0.7rem] uppercase tracking-[0.14em] transition-colors sm:text-xs ${
+                      on ? "text-gold-bright" : "text-parchment-dim/70 hover:text-parchment"
+                    }`}
+                  >
+                    <IconGlyph name={t.icon} className="hidden h-4 w-4 sm:block" />
+                    {t.label}
+                    {on && (
+                      <span className="absolute inset-x-4 -bottom-px h-[2px] bg-gradient-to-r from-transparent via-gold-bright to-transparent shadow-[0_0_10px_#f0a14a80]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-5 sm:p-7">
+              <p className="mb-5 text-center italic text-parchment-dim">{tabs.find((t) => t.id === activeTab)?.hint}</p>
+
+              {/* ── Online create ── */}
+              {mode === "create" && roomMode === "online" && (
+                <div className="space-y-5">
+                  <Field label="Your name" icon="quill">
+                    <input
+                      type="text"
+                      placeholder="Your username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className="input-rune"
+                      maxLength={20}
+                    />
+                  </Field>
+                  <div>
+                    <h3 className="heading-flourish mb-3">Choose your hero</h3>
+                    <RoleSelect value={selectedRole} onPick={setSelectedRole} />
                   </div>
                 </div>
               )}
 
-              {/* Add-a-player form */}
-              <input
-                type="text"
-                placeholder="Player name"
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && addRosterPlayer()}
-                className="w-full py-3 px-4 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-                maxLength={20}
-              />
-              <div>
-                <p className="text-zinc-400 text-sm mb-2">Role for this player:</p>
-                <RoleGrid value={draftRole} onPick={setDraftRole} disabledRoles={takenRoles} />
+              {/* ── Local hotseat roster ── */}
+              {mode === "create" && roomMode === "local" && (
+                <div className="space-y-5">
+                  <div>
+                    <h3 className="heading-flourish mb-3">Your party ({roster.length})</h3>
+                    {roster.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-gold/25 py-4 text-center text-sm italic text-parchment-dim/70">
+                        No heroes yet. Add at least two below.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {roster.map((r, i) => (
+                          <div
+                            key={i}
+                            className="flex items-center gap-3 rounded-lg border bg-black/30 px-3 py-2 animate-fade-up"
+                            style={{ borderColor: `${ROLE_THEME[r.role].glow}55` }}
+                          >
+                            <Portrait role={r.role} size={40} />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-display text-sm font-semibold text-parchment">{r.username}</p>
+                              <p className="text-xs" style={{ color: ROLE_THEME[r.role].glow }}>
+                                {ROLES[r.role].name}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setRoster((prev) => prev.filter((_, j) => j !== i))}
+                              className="flex h-7 w-7 items-center justify-center rounded-full text-parchment-dim transition-colors hover:bg-blood/20 hover:text-[#ff8a8a]"
+                              title="Remove"
+                            >
+                              <IconGlyph name="close" className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <Field label="Next hero's name" icon="quill">
+                    <input
+                      type="text"
+                      placeholder="Player name"
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && addRosterPlayer()}
+                      className="input-rune"
+                      maxLength={20}
+                    />
+                  </Field>
+                  <div>
+                    <h3 className="heading-flourish mb-3">Role for this player</h3>
+                    <RoleSelect value={draftRole} onPick={setDraftRole} disabledRoles={takenRoles} takenBy={takenBy} />
+                  </div>
+                  <button type="button" onClick={addRosterPlayer} className="btn-ghost w-full py-2.5 font-display text-sm uppercase tracking-[0.12em]">
+                    <IconGlyph name="plus" className="h-4 w-4" /> Add player
+                  </button>
+                </div>
+              )}
+
+              {/* ── Join ── */}
+              {mode === "join" && (
+                <div className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Your name" icon="quill">
+                      <input
+                        type="text"
+                        placeholder="Your username"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        className="input-rune"
+                        maxLength={20}
+                      />
+                    </Field>
+                    <Field label="Realm code" icon="key">
+                      <input
+                        type="text"
+                        placeholder="A1B2C3"
+                        value={roomCode}
+                        onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                        className="input-rune text-center font-display text-xl tracking-[0.5em] text-gold-bright"
+                        maxLength={6}
+                      />
+                    </Field>
+                  </div>
+                  <div>
+                    <h3 className="heading-flourish mb-3">Choose your hero</h3>
+                    <RoleSelect value={selectedRole} onPick={setSelectedRole} />
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <p className="mt-5 flex items-center justify-center gap-2 rounded-lg border border-blood/50 bg-blood/10 px-3 py-2 text-center text-sm text-[#ff9a9a] animate-shake">
+                  <IconGlyph name="skull" className="h-4 w-4" />
+                  {error}
+                </p>
+              )}
+
+              <div className="mt-6 flex flex-col-reverse items-center gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={goMenu}
+                  className="flex items-center gap-1 px-3 py-2 font-display text-xs uppercase tracking-[0.14em] text-parchment-dim transition-colors hover:text-gold-bright"
+                >
+                  <IconGlyph name="chevronLeft" className="h-4 w-4" /> Back
+                </button>
+                <button
+                  type="button"
+                  onClick={mode === "join" ? handleJoin : handleCreate}
+                  disabled={loading}
+                  className="btn-rune w-full flex-1 px-6 py-3.5 text-base font-bold sm:w-auto"
+                >
+                  {loading ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#1a1206]/30 border-t-[#1a1206]" />
+                      Loading...
+                    </>
+                  ) : mode === "join" ? (
+                    <>
+                      <IconGlyph name="door" className="h-5 w-5" /> Join
+                    </>
+                  ) : roomMode === "local" ? (
+                    <>
+                      <IconGlyph name="users" className="h-5 w-5" /> Create Local Game
+                    </>
+                  ) : (
+                    <>
+                      <IconGlyph name="crown" className="h-5 w-5" /> Create
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                onClick={addRosterPlayer}
-                className="w-full rounded-lg border border-zinc-600 bg-zinc-800 py-2 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-700"
-              >
-                + Add player
-              </button>
             </div>
-          )}
-
-          {error && <p className="text-red-400 text-sm text-center">{error}</p>}
-
-          <button
-            onClick={handleCreate}
-            disabled={loading}
-            className="w-full py-3 px-6 bg-amber-600 hover:bg-amber-500 disabled:bg-zinc-700 disabled:text-zinc-500 text-white font-semibold rounded-lg transition-colors"
-          >
-            {loading ? "Loading..." : roomMode === "local" ? `Create Local Game` : "Create"}
-          </button>
-
-          <button
-            onClick={() => {
-              setMode("menu");
-              setError("");
-            }}
-            className="text-zinc-500 hover:text-zinc-300 text-sm transition-colors"
-          >
-            Back
-          </button>
-        </div>
-      )}
-
-      {mode === "join" && (
-        <div className="flex flex-col gap-4 w-80">
-          <input
-            type="text"
-            placeholder="Your username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            className="w-full py-3 px-4 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-            maxLength={20}
-          />
-          <input
-            type="text"
-            placeholder="Room code (e.g. A1B2C3)"
-            value={roomCode}
-            onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-            className="w-full py-3 px-4 bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500 tracking-widest text-center text-lg"
-            maxLength={6}
-          />
-          <div>
-            <p className="text-zinc-400 text-sm mb-2">Choose your role:</p>
-            <RoleGrid value={selectedRole} onPick={setSelectedRole} />
           </div>
-
-          {error && <p className="text-red-400 text-sm text-center">{error}</p>}
-
-          <button
-            onClick={handleJoin}
-            disabled={loading}
-            className="w-full py-3 px-6 bg-amber-600 hover:bg-amber-500 disabled:bg-zinc-700 disabled:text-zinc-500 text-white font-semibold rounded-lg transition-colors"
-          >
-            {loading ? "Loading..." : "Join"}
-          </button>
-
-          <button
-            onClick={() => {
-              setMode("menu");
-              setError("");
-            }}
-            className="text-zinc-500 hover:text-zinc-300 text-sm transition-colors"
-          >
-            Back
-          </button>
-        </div>
-      )}
+        )}
+      </main>
     </div>
+  );
+}
+
+function Field({ label, icon, children }: { label: string; icon: GlyphName; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 flex items-center gap-1.5 font-display text-[0.68rem] uppercase tracking-[0.16em] text-gold/90">
+        <IconGlyph name={icon} className="h-3.5 w-3.5" />
+        {label}
+      </span>
+      {children}
+    </label>
   );
 }

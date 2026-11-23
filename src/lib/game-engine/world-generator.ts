@@ -9,6 +9,7 @@ interface Region {
   healing: number;
   damage: { hp: number; itemLoss: boolean };
   boundings: { x: number; y: number }[];
+  center?: { x: number; y: number };
 }
 
 interface WorldDetails {
@@ -42,6 +43,7 @@ function pick<T>(arr: T[]): T {
 function getRegionCenter(regionId: string): { x: number; y: number } {
   const region = regions.find((r) => r.id === regionId);
   if (!region) return { x: 500, y: 400 };
+  if (region.center) return region.center;
   const xs = region.boundings.map((p) => p.x);
   const ys = region.boundings.map((p) => p.y);
   return {

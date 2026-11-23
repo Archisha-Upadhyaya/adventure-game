@@ -97,9 +97,9 @@ interface Section {
 
 function Row({ k, v }: { k: string; v: string }) {
   return (
-    <div className="flex justify-between gap-4 py-0.5">
-      <span className="text-zinc-400">{k}</span>
-      <span className="text-zinc-200 text-right">{v}</span>
+    <div className="flex justify-between gap-4 border-b border-dotted border-[#8a5a1c]/30 py-1">
+      <span className="text-[#4a3420]">{k}</span>
+      <span className="text-right font-semibold text-[#2b1d10]">{v}</span>
     </div>
   );
 }
@@ -127,7 +127,7 @@ const sections: Section[] = [
           <b> roll a die</b> — click the die to roll and your starting location is chosen by
           the result.
         </p>
-        <p className="text-zinc-400">
+        <p className="text-[#3d2a18] italic">
           The Boss player secretly hides items, picks the Boss & Treasure locations, and marks
           toxic regions.
         </p>
@@ -143,7 +143,7 @@ const sections: Section[] = [
         <Row k="Move to adjacent region" v="1 AP" />
         <Row k="Search / Investigate / Observe / Talk / Pray / Trade" v="1 AP" />
         <Row k="Role ability / Attack Boss" v="1 AP" />
-        <p className="text-zinc-400">
+        <p className="text-[#3d2a18] italic">
           AP refreshes at the start of each turn. Unused AP is lost when the turn ends.
           Most roles start with 3 AP; Rogues start with 5 AP.
         </p>
@@ -159,7 +159,7 @@ const sections: Section[] = [
         <Row k="Camp / Outpost" v="HP recovery" />
         <Row k="Village" v="Talk / Trade" />
         <Row k="Temple / Shrine" v="Pray / Blessing / Search" />
-        <p className="text-zinc-400">
+        <p className="text-[#3d2a18] italic">
           Healing and region actions are deterministic. AI may narrate outcomes, but never decides
           rules, rewards, or completion.
         </p>
@@ -213,7 +213,7 @@ const sections: Section[] = [
         </p>
         <Row k="Hero rolls higher" v="Boss takes Diff + Base + Bonuses" />
         <Row k="Boss rolls higher" v="Hero loses HP = Difference" />
-        <p className="text-zinc-400">
+        <p className="text-[#3d2a18] italic">
           Warrior adds +1 to rolls; Arcane Staff grants one boss-reroll. The Boss stays hidden
           until encountered (or revealed by a Hunter).
         </p>
@@ -239,14 +239,14 @@ const sections: Section[] = [
     body: (
       <div className="space-y-2 text-sm">
         <div>
-          <p className="text-amber-300 font-semibold">How to use abilities</p>
-          <p className="text-zinc-400">
+          <p className="font-display font-semibold text-[#7a1d16]">How to use abilities</p>
+          <p className="text-[#3d2a18] italic">
             Open the <b>Abilities</b> panel and click an ability. Some are passive (Warrior
             toxic resistance, Rogue extra AP); active ones are one-use per game or have a
             cost.
           </p>
         </div>
-        <ul className="space-y-1 text-zinc-300">
+        <ul className="space-y-1 text-[#2b1d10]">
           <li><b>Warrior</b> — +1 boss rolls, halves toxic damage.</li>
           <li><b>Mage</b> — Teleport to any region, rewind moves.</li>
           <li><b>Healer</b> — Full heal/revive once, transfer HP.</li>
@@ -255,8 +255,8 @@ const sections: Section[] = [
           <li><b>Hunter</b> — Attack Boss from adjacent tiles, Forest heals allies.</li>
         </ul>
         <div>
-          <p className="text-amber-300 font-semibold">How to use items</p>
-          <p className="text-zinc-400">
+          <p className="font-display font-semibold text-[#7a1d16]">How to use items</p>
+          <p className="text-[#3d2a18] italic">
             Click an item in your <b>Inventory</b> to use it. Consumables (Mystic Potion,
             Ancient Shield) are spent on use; others give passive role bonuses while carried.
           </p>
@@ -269,53 +269,76 @@ const sections: Section[] = [
 export function Rulebook({ onClose }: { onClose: () => void }) {
   const [active, setActive] = useState(sections[0].key);
   const current = sections.find((s) => s.key === active) ?? sections[0];
+  const idx = sections.findIndex((s) => s.key === current.key);
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-3xl h-[80vh] flex flex-col bg-zinc-900/95 border border-zinc-700 rounded-2xl overflow-hidden shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-800 bg-zinc-950/60">
-          <h2 className="text-xl font-bold text-amber-400 tracking-wide flex items-center gap-2">
-            <span className="text-amber-400">{icons.goal}</span>
-            Schattenreich — Rulebook
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm animate-fade-up sm:p-6" style={{ animationDuration: "0.25s" }}>
+      <div
+        className="relative flex h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
+        style={{
+          background: "linear-gradient(180deg, #3a1d14, #22100b)",
+          boxShadow: "0 0 0 1px #000, 0 0 0 3px #8a5a1c, 0 0 0 4px #f3d27a55, 0 40px 90px -20px rgba(0,0,0,0.95)",
+        }}
+      >
+        {/* Header — tome cover band */}
+        <div className="relative flex items-center justify-between px-5 py-3">
+          <h2 className="flex items-center gap-3 font-display text-lg font-bold tracking-[0.12em] text-gilded sm:text-xl">
+            <span className="text-gold">{icons.goal}</span>
+            Tome of Rules
           </h2>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+            className="medallion h-9 w-9"
+            aria-label="Close rulebook"
           >
-            ✕
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
           </button>
         </div>
 
-        <div className="flex flex-1 min-h-0">
-          {/* Nav */}
-          <nav className="w-44 sm:w-52 border-r border-zinc-800 overflow-y-auto py-2 bg-zinc-950/30">
-            {sections.map((s) => (
-              <button
-                key={s.key}
-                onClick={() => setActive(s.key)}
-                className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm transition-colors ${
-                  active === s.key
-                    ? "bg-amber-500/15 text-amber-300 border-l-2 border-amber-400"
-                    : "text-zinc-400 hover:bg-zinc-800/50 border-l-2 border-transparent"
-                }`}
-              >
-                <span className={active === s.key ? "text-amber-400" : "text-zinc-500"}>
-                  {s.icon}
-                </span>
-                <span className="truncate">{s.title}</span>
-              </button>
-            ))}
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          {/* Section tabs — ribbons down the spine (horizontal on phones) */}
+          <nav className="flex shrink-0 gap-1 overflow-x-auto px-3 pb-2 sm:w-56 sm:flex-col sm:overflow-y-auto sm:px-0 sm:py-2 sm:pl-3">
+            {sections.map((s) => {
+              const on = active === s.key;
+              return (
+                <button
+                  key={s.key}
+                  onClick={() => setActive(s.key)}
+                  className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-all sm:rounded-l-md sm:rounded-r-none ${
+                    on
+                      ? "bg-[#b39a6a] text-[#3d1a06] shadow-[0_0_0_1px_#8a5a1c] sm:translate-x-1"
+                      : "text-parchment-dim hover:bg-white/5 hover:text-gold-bright"
+                  }`}
+                >
+                  <span className={`[&_svg]:h-5 [&_svg]:w-5 ${on ? "text-[#7a1d16]" : "text-gold/70"}`}>{s.icon}</span>
+                  <span className="whitespace-nowrap font-display text-[0.72rem] uppercase tracking-[0.08em] sm:whitespace-normal">{s.title}</span>
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Content */}
-          <div className="flex-1 overflow-y-auto p-6">
-            <div className="flex items-center gap-3 mb-4 text-amber-400">
-              {current.icon}
-              <h3 className="text-2xl font-bold text-zinc-100">{current.title}</h3>
-            </div>
-            <div className="text-zinc-200 leading-relaxed text-[15px] space-y-2">
-              {current.body}
+          {/* Page */}
+          <div className="relative mx-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-lg sm:mx-0 sm:mr-3 sm:mb-3 sm:mt-1">
+            <div className="parchment absolute inset-0" />
+            <div className="pointer-events-none absolute inset-2 rounded border border-[#8a5a1c]/35" />
+            <div key={current.key} className="relative h-full overflow-y-auto px-6 py-6 sm:px-10 sm:py-8 animate-fade-up" style={{ animationDuration: "0.35s" }}>
+              <p className="font-display text-[0.65rem] uppercase tracking-[0.3em] text-[#8a5a1c]">
+                Chapter {["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"][idx] ?? idx + 1}
+              </p>
+              <div className="mt-1 flex items-center gap-3 text-[#7a1d16]">
+                {current.icon}
+                <h3 className="font-display text-2xl font-bold text-[#3d2008] sm:text-3xl">{current.title}</h3>
+              </div>
+              <div className="my-4 flex items-center gap-2 text-[#8a5a1c]">
+                <span className="h-px flex-1 bg-gradient-to-r from-[#8a5a1c]/70 to-transparent" />
+                <span className="h-1.5 w-1.5 rotate-45 bg-[#8a5a1c]" />
+                <span className="h-px flex-1 bg-gradient-to-l from-[#8a5a1c]/70 to-transparent" />
+              </div>
+              <div className="dropcap space-y-2 text-[17px] leading-relaxed text-[#2b1d10] [&_b]:text-[#7a1d16]">
+                {current.body}
+              </div>
             </div>
           </div>
         </div>

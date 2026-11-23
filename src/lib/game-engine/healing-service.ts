@@ -1,5 +1,6 @@
 import type { Player, WorldEntity, HealingEffectResult } from '@/types/game';
 import { Role, MAX_HP } from '@/types/game';
+import { getActualMaxHp } from '@/data/game-rules';
 import { getPlayer, addRoomEvent, updatePlayer } from './room-service';
 import { isAbilityUsed, markAbilityUsed } from './game-state-store';
 import regionsData from '@/data/regions.json';
@@ -83,7 +84,8 @@ export async function resolveHealing(
 ): Promise<HealingEffectResult | null> {
   const player = await getPlayer(playerId);
   if (!player || !player.role) return null;
-  if (player.hp >= MAX_HP) return null;
+  const playerMaxHp = getActualMaxHp(player);
+  if (player.hp >= playerMaxHp) return null;
 
   const healingRegions = Array.isArray(worldEntity.healing_regions)
     ? worldEntity.healing_regions
@@ -102,7 +104,7 @@ export async function resolveHealing(
     totalHealing += 10;
   }
 
-  const newHp = Math.min(MAX_HP, player.hp + totalHealing);
+  const newHp = Math.min(getActualMaxHp(player), player.hp + totalHealing);
   const actualHealed = newHp - player.hp;
   if (actualHealed <= 0) return null;
 
@@ -142,7 +144,7 @@ export async function healerRevive(
   }
   markAbilityUsed(healer.room_id, healerId, 'revive');
 
-  await updatePlayer(targetId, { hp: MAX_HP });
+  await updatePlayer(targetId, { hp: getActualMaxHp(target) });
 
   await addRoomEvent(
     healer.room_id,
@@ -171,7 +173,7 @@ export async function healerTransferHP(
   if (healer.hp <= amount) return { success: false, message: 'Not enough HP to transfer' };
 
   const newHealerHp = healer.hp - amount;
-  const newTargetHp = Math.min(MAX_HP, target.hp + amount);
+  const newTargetHp = Math.min(getActualMaxHp(target), target.hp + amount);
   const actualTransfer = newTargetHp - target.hp;
 
   await updatePlayer(healerId, { hp: newHealerHp });

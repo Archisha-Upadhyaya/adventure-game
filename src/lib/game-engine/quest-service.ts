@@ -1,6 +1,6 @@
 import type { ItemId, Player, PlayerQuestState, QuestInstance, QuestReward } from "@/types/game";
 import { MAX_HP } from "@/types/game";
-import { ITEMS, MAX_INVENTORY_SIZE } from "@/data/game-rules";
+import { ITEMS, MAX_INVENTORY_SIZE, getActualMaxHp } from "@/data/game-rules";
 import { addRoomEvent, getPlayer, getRoomPlayers, getWorldEntity, updatePlayer } from "./room-service";
 
 function questState(player: Player, questId: string): PlayerQuestState | null {

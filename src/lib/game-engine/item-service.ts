@@ -1,5 +1,6 @@
 import type { Player, WorldEntity, HiddenItem, RoomEvent } from '@/types/game';
 import { MAX_HP } from '@/types/game';
+import { getActualMaxHp } from '@/data/game-rules';
 import { getPlayer, addRoomEvent, updatePlayer, updateWorldEntity } from './room-service';
 import { ITEMS, MAX_INVENTORY_SIZE } from '@/data/game-rules';
 import { armItemEffect } from './game-state-store';
@@ -18,7 +19,7 @@ export async function useDivineAmulet(playerId: string): Promise<{ healed: numbe
   const newInventory = consumeFromInventory(player.inventory, 'divine_amulet');
   if (!newInventory) throw new Error('No Divine Amulet in inventory');
 
-  const newHp = Math.min(MAX_HP, player.hp + 10);
+  const newHp = Math.min(getActualMaxHp(player), player.hp + 10);
   await updatePlayer(playerId, { hp: newHp, inventory: newInventory as any });
   await addRoomEvent(
     player.room_id,
@@ -170,7 +171,7 @@ export async function useMysticPotion(
 
   if (choice === 'heal') {
     const healAmount = 25;
-    const newHp = Math.min(MAX_HP, player.hp + healAmount);
+    const newHp = Math.min(getActualMaxHp(player), player.hp + healAmount);
     await updatePlayer(playerId, { hp: newHp, inventory: newInventory });
 
     await addRoomEvent(

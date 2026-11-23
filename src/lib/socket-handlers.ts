@@ -42,8 +42,23 @@ import { drainAp, getMaxAp, refreshTurnAp, spendAp } from "./game-engine/action-
 import { acceptQuest, getQuestOfferForRegion, rejectQuest } from "./game-engine/quest-service";
 import { resolveRegionAction } from "./game-engine/region-action-service";
 import { maybeMoveOldLady, speakToOldLady } from "./game-engine/old-lady-service";
-import { BASE_BOSS_HP } from "@/data/game-rules";
+import { BASE_BOSS_HP, getScaledBossHp } from "@/data/game-rules";
 import { generateNarrative, introFallback } from "./ai/narrator";
+import {
+  initiateBossBattle,
+  acceptBossBattle,
+  heroBattleAction,
+  bossTurn,
+  getBattleState,
+  cancelBossBattle,
+} from "./game-engine/boss-battle";
+import {
+  getBossBattle,
+  getBossHp as getBossHpStore,
+  setBossBattlePhase,
+  getBossMaxHp,
+  setBossMaxHp,
+} from "./game-engine/game-state-store";
 import regionsData from "@/data/regions.json";
 
 const roomSockets = new Map<string, Set<string>>();
@@ -67,7 +82,7 @@ function getRegionType(regionId: string): string {
   return r?.type || "unknown";
 }
 
-/** Normalize the healing_regions column (either a raw array or { regions, _meta }). */
+/** Normalize the healing_regions column — always a plain array in the new schema. */
 function getHealingRegionsArray(world: any): any[] {
   return Array.isArray(world?.healing_regions)
     ? world.healing_regions
@@ -174,7 +189,7 @@ function advanceTurn(
 async function advanceIfOutOfAp(
   io: Server,
   info: { playerId: string; roomId: string },
-  _state: { room: { mode?: string }; players: Player[] }
+  state: { room: { mode?: string }; players: Player[] }
 ): Promise<void> {
   const player = await getPlayer(info.playerId);
   if (!player) return;
@@ -183,6 +198,9 @@ async function advanceIfOutOfAp(
     ap: player.ap ?? 0,
     max_ap: getMaxAp(player),
   });
+  if ((player.ap ?? 0) <= 0) {
+    advanceTurn(io, info, state);
+  }
 }
 
 /**
@@ -358,7 +376,7 @@ export function setupSocketHandlers(io: Server) {
 
         const worldEntity = await getWorldEntity(info.roomId);
         const freshState = await getRoomState(info.roomId);
-        const bossName = (worldEntity as any)?.healing_regions?._meta?.boss_name || "the Dark One";
+        const bossName = (worldEntity as any)?.lore?.boss_name || "the Dark One";
 
         io.to(info.roomId).emit("game:state", freshState);
 
@@ -383,6 +401,12 @@ export function setupSocketHandlers(io: Server) {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
       if (notYourTurn(socket, info)) return;
+
+      // Lock movement during boss battle
+      const bb = getBossBattle(info.roomId);
+      if (bb && bb.phase !== "idle" && bb.phase !== "finished") {
+        return socket.emit("game:error", { message: "Cannot leave during the boss battle!" });
+      }
 
       try {
         const result = await resolveMovement(info.playerId, data.target_region_id);
@@ -492,7 +516,7 @@ export function setupSocketHandlers(io: Server) {
     });
 
     // === Boss Attack ===
-    socket.on("boss-attack", async () => {
+    socket.on("boss-attack", async (data?: { defend?: boolean }) => {
       const info = socketPlayers.get(socket.id);
       if (!info) return socket.emit("game:error", { message: "Not in a room" });
       if (notYourTurn(socket, info)) return;
@@ -505,7 +529,8 @@ export function setupSocketHandlers(io: Server) {
         const player = await getPlayer(info.playerId);
         const worldEntity = await getWorldEntity(info.roomId);
         const events = (await getRoomState(info.roomId)).events;
-        const result = await resolveBossCombat(info.playerId);
+        const defend = data?.defend === true;
+        const result = await resolveBossCombat(info.playerId, defend);
 
         io.to(info.roomId).emit("game:combat-result", result);
         const afterAttack = await getPlayer(info.playerId);
@@ -536,7 +561,7 @@ export function setupSocketHandlers(io: Server) {
 
         // Narrative for boss combat
         if (player) {
-          const bossName = (worldEntity as any)?.healing_regions?._meta?.boss_name || "the Dark One";
+          const bossName = (worldEntity as any)?.lore?.boss_name || "the Dark One";
           const outcome =
             result.damage_target === "boss"
               ? `${player.username} dealt ${result.final_damage} damage.${result.boss_defeated ? ` ${bossName} has been defeated!` : ` ${bossName} has ${result.boss_hp_remaining} HP remaining.`}`
@@ -978,6 +1003,352 @@ export function setupSocketHandlers(io: Server) {
         }
       } catch (err: any) {
         socket.emit("game:error", { message: err.message });
+      }
+    });
+
+    // === Boss Battle: Initiate ===
+    socket.on("boss-battle:initiate", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      const started = await initiateBossBattle(info.roomId);
+      if (!started) {
+        return socket.emit("game:error", {
+          message: "All heroes must be in the boss region to start the battle",
+        });
+      }
+
+      const freshState = await getRoomState(info.roomId);
+      io.to(info.roomId).emit("game:state", freshState);
+      io.to(info.roomId).emit("boss-battle:voting", {
+        message: "The final battle approaches! Accept to fight?",
+      });
+    });
+
+    // === Boss Battle: Accept Vote ===
+    socket.on("boss-battle:accept", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      const result = await acceptBossBattle(info.roomId, info.playerId);
+      if (!result.accepted) {
+        return socket.emit("game:error", { message: "Cannot accept battle now" });
+      }
+
+      io.to(info.roomId).emit("boss-battle:vote-update", {
+        player_id: info.playerId,
+        votes: result.votes,
+        total: result.totalPlayers,
+      });
+
+      if (result.allReady) {
+        // All heroes accepted — scale boss HP by player count and start the battle
+        const scaledHp = getScaledBossHp(result.totalPlayers);
+        setBossMaxHp(info.roomId, scaledHp);
+        const bb = getBossBattle(info.roomId);
+        const firstAttacker = bb?.attackOrder[0] ?? null;
+        io.to(info.roomId).emit("boss-battle:start", {
+          attackOrder: bb?.attackOrder ?? [],
+          firstAttacker,
+          bossHp: scaledHp,
+          bossMaxHp: scaledHp,
+          round: bb?.round ?? 1,
+        });
+      }
+    });
+
+    // === Boss Battle: Hero Action (attack, defend, ability, or item) ===
+    socket.on("boss-battle:action", async (data: { action: "attack" | "defend" | "ability" | "item"; abilityTargetId?: string; shadowVeilChoice?: "untargetable" | "crit"; itemId?: string; mysticPotionChoice?: "damage" | "max_hp" | "boss_roll" }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      // Handle item use separately
+      if (data.action === "item" && data.itemId) {
+        const { useBattleItem } = await import("./game-engine/boss-battle");
+        const itemResult = await useBattleItem(info.roomId, info.playerId, data.itemId as any, data.mysticPotionChoice);
+        if (!itemResult.success) {
+          return socket.emit("game:error", { message: itemResult.message });
+        }
+
+        // Broadcast the item use
+        io.to(info.roomId).emit("boss-battle:hero-action", {
+          player_id: info.playerId,
+          action: "item",
+          itemId: data.itemId,
+          damage: 0,
+          bossHpRemaining: getBossHpStore(info.roomId),
+          playerHpRemaining: (await getPlayer(info.playerId))?.hp ?? 0,
+          playerModifiers: itemResult.modifiers ?? [],
+          message: itemResult.message,
+        });
+
+        // If compass revealed boss attack, emit that
+        if (itemResult.bossNextAttack) {
+          io.to(info.roomId).emit("boss-battle:compass-reveal", {
+            player_id: info.playerId,
+            nextAttack: itemResult.bossNextAttack,
+          });
+        }
+
+        const freshState = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState);
+
+        // Check if we should proceed to boss turn (if item user was last attacker)
+        const bb = getBossBattle(info.roomId);
+        if (bb?.phase === "boss_turn") {
+          const bossResult = await bossTurn(info.roomId);
+          io.to(info.roomId).emit("boss-battle:boss-action", {
+            ability: bossResult.bossAbility,
+            description: bossResult.bossDescription,
+            targets: bossResult.targets,
+            bossHealed: bossResult.bossHealed,
+            bossHpAfter: bossResult.bossHpAfter,
+          });
+          for (const t of bossResult.targets) {
+            io.to(info.roomId).emit("game:hp-updated", { player_id: t.playerId, hp: t.hpAfter });
+          }
+          const freshState2 = await getRoomState(info.roomId);
+          io.to(info.roomId).emit("game:state", freshState2);
+          if (bossResult.allHeroesDead) {
+            io.to(info.roomId).emit("boss-battle:defeat");
+            await updateRoomStatus(info.roomId, "finished");
+            await clearRoomRejoinTokens(info.roomId);
+            io.to(info.roomId).emit("game:over", { winner: "LOSE" });
+            await flushRoom(info.roomId);
+          } else {
+            const bb2 = getBossBattle(info.roomId);
+            const buff = bb2?.teamDamageBuff;
+            const firstNextName = bb2?.attackOrder[0]
+              ? (freshState2.players.find((p: any) => p.id === bb2.attackOrder[0])?.username ?? "Hero")
+              : "Hero";
+            io.to(info.roomId).emit("boss-battle:round", {
+              attackOrder: bb2?.attackOrder ?? [],
+              firstAttacker: bb2?.attackOrder[0] ?? null,
+              bossHp: bossResult.bossHpAfter,
+              bossMaxHp: getBossMaxHp(info.roomId),
+              round: bb2?.round ?? 1,
+              teamBuffActive: !!buff && buff.roundsRemaining > 0,
+            });
+          }
+        } else {
+          const nextAttacker = bb?.attackOrder[bb.currentAttackerIdx] ?? null;
+          io.to(info.roomId).emit("boss-battle:next-hero", { nextAttacker: nextAttacker ?? "" });
+        }
+        return;
+      }
+
+      const result = await heroBattleAction(info.roomId, info.playerId, data.action, data.abilityTargetId, data.shadowVeilChoice);
+      if (!result.success) {
+        return socket.emit("game:error", { message: result.message ?? "Cannot act now" });
+      }
+
+      // Build ability cooldowns for broadcast
+      const bb = getBossBattle(info.roomId);
+      const abilityCooldowns: Record<string, number> = {};
+      if (bb) {
+        for (const [pid, cdMap] of bb.abilityCooldowns) {
+          for (const [abilityId, remaining] of cdMap) {
+            if (remaining > 0) {
+              abilityCooldowns[`${pid}:${abilityId}`] = remaining;
+            }
+          }
+        }
+      }
+
+      // Broadcast the hero's action to all
+      io.to(info.roomId).emit("boss-battle:hero-action", {
+        player_id: info.playerId,
+        action: data.action,
+        abilityUsed: result.abilityUsed,
+        damage: result.damage ?? 0,
+        damageTarget: result.damageTarget,
+        bossHpRemaining: result.bossHpRemaining,
+        playerHpRemaining: result.playerHpRemaining,
+        targetPlayerId: result.targetPlayerId,
+        targetPlayerHp: result.targetPlayerHp,
+        playerModifiers: result.playerModifiers ?? [],
+        message: result.message,
+        abilityCooldowns,
+      });
+
+      // If healer healed someone, broadcast heal event
+      if (result.targetPlayerId && result.targetPlayerHp !== undefined && data.action === "ability") {
+        io.to(info.roomId).emit("boss-battle:hero-heal", {
+          player_id: info.playerId,
+          target_id: result.targetPlayerId,
+          healAmount: result.targetPlayerHp, // this is the HP after heal, not the amount
+          targetHp: result.targetPlayerHp,
+        });
+      }
+
+      const freshState = await getRoomState(info.roomId);
+      io.to(info.roomId).emit("game:state", freshState);
+
+      // Emit turn-ended indicator so clients can show a clear transition
+      if (result.battleOver) {
+        // Heroes won!
+        if (result.heroesWin) {
+          io.to(info.roomId).emit("boss-battle:victory");
+          // Reveal treasure
+          const worldEntity = await getWorldEntity(info.roomId);
+          if (worldEntity?.treasure_region) {
+            io.to(info.roomId).emit("game:treasure-revealed", {
+              region_id: worldEntity.treasure_region,
+            });
+          }
+          // Check win condition
+          const winner = await checkWinCondition(info.roomId);
+          if (winner) {
+            await updateRoomStatus(info.roomId, "finished");
+            await clearRoomRejoinTokens(info.roomId);
+            io.to(info.roomId).emit("game:over", { winner });
+            await flushRoom(info.roomId);
+          }
+        }
+        return;
+      }
+
+      if (result.nextAttacker === null) {
+        // All heroes attacked — boss turn
+        const bossResult = await bossTurn(info.roomId);
+
+        io.to(info.roomId).emit("boss-battle:boss-action", {
+          ability: bossResult.bossAbility,
+          description: bossResult.bossDescription,
+          targets: bossResult.targets,
+          bossHealed: bossResult.bossHealed,
+          bossHpAfter: bossResult.bossHpAfter,
+        });
+
+        // Emit HP updates for all damaged heroes
+        for (const t of bossResult.targets) {
+          io.to(info.roomId).emit("game:hp-updated", {
+            player_id: t.playerId,
+            hp: t.hpAfter,
+          });
+        }
+
+        const freshState2 = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState2);
+
+        if (bossResult.allHeroesDead) {
+          // Boss wins
+          io.to(info.roomId).emit("boss-battle:defeat");
+          await updateRoomStatus(info.roomId, "finished");
+          await clearRoomRejoinTokens(info.roomId);
+          io.to(info.roomId).emit("game:over", { winner: "LOSE" });
+          await flushRoom(info.roomId);
+        } else {
+          // Next round: back to hero turns
+          const bb = getBossBattle(info.roomId);
+          const buff = bb?.teamDamageBuff;
+          const firstNextName = bb?.attackOrder[0]
+            ? (freshState2.players.find((p: any) => p.id === bb.attackOrder[0])?.username ?? "Hero")
+            : "Hero";
+          io.to(info.roomId).emit("boss-battle:round", {
+              attackOrder: bb?.attackOrder ?? [],
+              firstAttacker: bb?.attackOrder[0] ?? null,
+              bossHp: bossResult.bossHpAfter,
+              bossMaxHp: getBossMaxHp(info.roomId),
+              round: bb?.round ?? 1,
+              teamBuffActive: !!buff && buff.roundsRemaining > 0,
+            });
+          }
+        } else {
+          // Next hero's turn
+          const freshState3 = await getRoomState(info.roomId);
+          io.to(info.roomId).emit("boss-battle:next-hero", {
+            nextAttacker: result.nextAttacker,
+          });
+      }
+    });
+
+    // === Boss Battle: Cancel (player leaves region) ===
+    socket.on("boss-battle:cancel", async () => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return;
+      cancelBossBattle(info.roomId);
+      io.to(info.roomId).emit("boss-battle:cancelled");
+    });
+
+    // === Boss Battle: Healer Revive ===
+    socket.on("boss-battle:healer-revive", async (data: { target_id: string }) => {
+      const info = socketPlayers.get(socket.id);
+      if (!info) return socket.emit("game:error", { message: "Not in a room" });
+
+      const { healerReviveAlly } = await import("./game-engine/boss-battle");
+      const result = await healerReviveAlly(info.roomId, info.playerId, data.target_id);
+      if (!result.success) {
+        return socket.emit("game:error", { message: result.message });
+      }
+
+      // Broadcast the revive action
+      io.to(info.roomId).emit("boss-battle:hero-action", {
+        player_id: info.playerId,
+        action: "ability",
+        abilityUsed: "revive_ally",
+        damage: 0,
+        bossHpRemaining: getBossHpStore(info.roomId),
+        playerHpRemaining: (await getPlayer(info.playerId))?.hp ?? 0,
+        targetPlayerId: data.target_id,
+        targetPlayerHp: result.targetPlayerHp,
+        playerModifiers: [`Revive: ${result.message}`],
+        message: result.message,
+      });
+
+      const freshState = await getRoomState(info.roomId);
+      io.to(info.roomId).emit("game:state", freshState);
+
+      // Check if we should proceed to boss turn (if healer was last attacker)
+      const bb = getBossBattle(info.roomId);
+      if (bb?.phase === "boss_turn") {
+        const bossResult = await bossTurn(info.roomId);
+
+        io.to(info.roomId).emit("boss-battle:boss-action", {
+          ability: bossResult.bossAbility,
+          description: bossResult.bossDescription,
+          targets: bossResult.targets,
+          bossHealed: bossResult.bossHealed,
+          bossHpAfter: bossResult.bossHpAfter,
+        });
+
+        for (const t of bossResult.targets) {
+          io.to(info.roomId).emit("game:hp-updated", {
+            player_id: t.playerId,
+            hp: t.hpAfter,
+          });
+        }
+
+        const freshState2 = await getRoomState(info.roomId);
+        io.to(info.roomId).emit("game:state", freshState2);
+
+        if (bossResult.allHeroesDead) {
+          io.to(info.roomId).emit("boss-battle:defeat");
+          await updateRoomStatus(info.roomId, "finished");
+          await clearRoomRejoinTokens(info.roomId);
+          io.to(info.roomId).emit("game:over", { winner: "LOSE" });
+          await flushRoom(info.roomId);
+        } else {
+          const bb2 = getBossBattle(info.roomId);
+          const buff = bb2?.teamDamageBuff;
+          const firstNextName = bb2?.attackOrder[0]
+            ? (freshState2.players.find((p: any) => p.id === bb2.attackOrder[0])?.username ?? "Hero")
+            : "Hero";
+          io.to(info.roomId).emit("boss-battle:round", {
+              attackOrder: bb2?.attackOrder ?? [],
+              firstAttacker: bb2?.attackOrder[0] ?? null,
+              bossHp: bossResult.bossHpAfter,
+              bossMaxHp: getBossMaxHp(info.roomId),
+              round: bb2?.round ?? 1,
+              teamBuffActive: !!buff && buff.roundsRemaining > 0,
+            });
+          }
+        } else {
+          // Healer was not last, advance to next hero
+          const nextAttacker = bb?.attackOrder[bb.currentAttackerIdx] ?? null;
+          io.to(info.roomId).emit("boss-battle:next-hero", {
+            nextAttacker: nextAttacker ?? "",
+          });
       }
     });
 

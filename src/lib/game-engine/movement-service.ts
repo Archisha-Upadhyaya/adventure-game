@@ -1,6 +1,6 @@
 import type { MovementResult } from '@/types/game';
 import { MAX_HP } from '@/types/game';
-import { getForestHealingBonus } from '@/data/game-rules';
+import { getForestHealingBonus, getActualMaxHp } from '@/data/game-rules';
 import { getPlayer, getWorldEntity, addRoomEvent, updatePlayer, getRoomPlayers } from './room-service';
 import { resolveToxicRegion } from './toxic-service';
 import { resolveHealing } from './healing-service';
@@ -33,7 +33,7 @@ async function applyHunterForestHealing(player: { id: string; role: string | nul
     if (ally.id === player.id || ally.hp <= 0) continue;
     const pos = getPlayerPosition(player.room_id, ally.id);
     if (!pos || !inRange.has(pos)) continue;
-    const newHp = Math.min(MAX_HP, ally.hp + healAmt);
+    const newHp = Math.min(getActualMaxHp(ally), ally.hp + healAmt);
     if (newHp > ally.hp) {
       await updatePlayer(ally.id, { hp: newHp });
       await addRoomEvent(player.room_id, player.id, 'FOREST_HEAL', `${player.username}'s presence in the forest healed ${ally.username} (+${newHp - ally.hp} HP)`, null);

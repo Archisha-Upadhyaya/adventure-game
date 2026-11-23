@@ -105,6 +105,10 @@ export async function flushRoom(roomId: string): Promise<void> {
           hidden_items: w.hidden_items,
           toxic_regions: w.toxic_regions,
           healing_regions: w.healing_regions,
+          quests: w.quests ?? [],
+          old_lady: w.old_lady ?? null,
+          old_lady_last_moved: w.old_lady_last_moved_round ?? 1,
+          lore: w.lore ?? null,
         })
         .eq("room_id", roomId);
     }
@@ -146,26 +150,21 @@ async function createRoomAndWorld(mode: RoomMode): Promise<Room> {
   // Generate world with themed procedural placement
   const world = generateWorld();
 
-  // Store world data. The boss/treasure REGION NUMBERS live in the single integer
-  // `boss` / `treasure` columns. Boss meta lives in the healing_regions _meta key.
+  // Store world data in proper columns (schema v2).
   const worldData = {
     room_id: room.id,
     boss: Number(world.boss_region),
     treasure: Number(world.treasure_region),
     hidden_items: world.hidden_items,
     toxic_regions: world.toxic_regions,
-    healing_regions: {
-      regions: world.healing_regions,
-      _meta: {
-        boss_name: world.boss_name,
-        boss_lore: world.boss_lore,
-        world_lore: world.world_lore,
-        boss_region: world.boss_region,
-        treasure_region: world.treasure_region,
-        quests: world.quests,
-        old_lady_region: world.old_lady_region,
-        old_lady_last_moved_round: 1,
-      },
+    healing_regions: world.healing_regions,
+    quests: world.quests,
+    old_lady: Number(world.old_lady_region),
+    old_lady_last_moved: 1,
+    lore: {
+      boss_name: world.boss_name,
+      boss_lore: world.boss_lore,
+      world_lore: world.world_lore,
     },
   };
 
@@ -395,14 +394,19 @@ export async function getWorldEntities(roomId: string): Promise<WorldEntity | nu
   if (typeof parsed.healing_regions === "string") {
     try { parsed.healing_regions = JSON.parse(parsed.healing_regions); } catch { parsed.healing_regions = []; }
   }
+  if (typeof parsed.quests === "string") {
+    try { parsed.quests = JSON.parse(parsed.quests); } catch { parsed.quests = []; }
+  }
+  if (typeof parsed.lore === "string") {
+    try { parsed.lore = JSON.parse(parsed.lore); } catch { parsed.lore = null; }
+  }
 
-  // Boss/treasure region numbers: prefer _meta, fall back to the integer columns.
-  const meta = (parsed.healing_regions as any)?._meta || {};
-  parsed.boss_region = String(meta.boss_region ?? parsed.boss);
-  parsed.treasure_region = String(meta.treasure_region ?? parsed.treasure);
-  parsed.quests = Array.isArray(meta.quests) ? meta.quests : [];
-  parsed.old_lady_region = meta.old_lady_region ?? null;
-  parsed.old_lady_last_moved_round = meta.old_lady_last_moved_round ?? 1;
+  // Boss/treasure region numbers: derive string forms from the integer columns.
+  parsed.boss_region = String(parsed.boss ?? "");
+  parsed.treasure_region = String(parsed.treasure ?? "");
+  parsed.quests = Array.isArray(parsed.quests) ? parsed.quests : [];
+  parsed.old_lady_region = parsed.old_lady != null ? String(parsed.old_lady) : null;
+  parsed.old_lady_last_moved_round = parsed.old_lady_last_moved ?? 1;
 
   worldCache.set(roomId, parsed as WorldEntity);
   return parsed as WorldEntity;
@@ -450,16 +454,23 @@ export async function updateWorldEntity(roomId: string, updates: Partial<WorldEn
   if (updates.hidden_items !== undefined) world.hidden_items = updates.hidden_items;
   if (updates.toxic_regions !== undefined) world.toxic_regions = updates.toxic_regions;
   if (updates.healing_regions !== undefined) world.healing_regions = updates.healing_regions;
+  if (updates.lore !== undefined) world.lore = updates.lore;
   if (updates.quests !== undefined) world.quests = updates.quests;
+  if (updates.old_lady !== undefined) {
+    world.old_lady = updates.old_lady;
+    world.old_lady_region = updates.old_lady != null ? String(updates.old_lady) : null;
+  }
   if (updates.old_lady_region !== undefined) {
-    const healing = world.healing_regions as any;
-    healing._meta = { ...(healing._meta ?? {}), old_lady_region: updates.old_lady_region };
     world.old_lady_region = updates.old_lady_region;
+    // Also sync the integer column if the region is a numeric string
+    if (updates.old_lady_region != null) {
+      const num = Number(updates.old_lady_region);
+      if (!isNaN(num)) world.old_lady = num;
+    }
   }
   if (updates.old_lady_last_moved_round !== undefined) {
-    const healing = world.healing_regions as any;
-    healing._meta = { ...(healing._meta ?? {}), old_lady_last_moved_round: updates.old_lady_last_moved_round };
     world.old_lady_last_moved_round = updates.old_lady_last_moved_round;
+    world.old_lady_last_moved = updates.old_lady_last_moved_round;
   }
   worldCache.set(roomId, world);
   dirtyWorlds.add(roomId);

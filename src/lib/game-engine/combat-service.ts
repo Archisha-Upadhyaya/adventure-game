@@ -10,13 +10,22 @@ function rollDice(): number {
   return Math.floor(Math.random() * DICE_SIDES) + 1;
 }
 
+const BOSS_ABILITIES = [
+  { name: "Fire Breath", bonus: 2, description: "The boss breathes scorching flames!" },
+  { name: "Shadow Claw", bonus: 1, description: "Dark claws rend through defenses!" },
+  { name: "Tail Swipe", bonus: 3, description: "A devastating tail strike!" },
+  { name: "Dark Breath", bonus: 2, description: "Miasma of darkness engulfs you!" },
+  { name: "Crushing Stomp", bonus: 4, description: "The ground shakes beneath you!" },
+];
+
+function pickBossAbility(): typeof BOSS_ABILITIES[number] {
+  return BOSS_ABILITIES[Math.floor(Math.random() * BOSS_ABILITIES.length)];
+}
+
 function getRegionCenter(regionId: string): { x: number; y: number } | null {
   const region = regionsData.regions.find((r) => r.id === regionId);
   if (!region) return null;
-  return {
-    x: region.boundings.reduce((sum, p) => sum + p.x, 0) / region.boundings.length,
-    y: region.boundings.reduce((sum, p) => sum + p.y, 0) / region.boundings.length,
-  };
+  return region.center;
 }
 
 function distanceBetween(r1: string, r2: string): number {
@@ -72,7 +81,8 @@ export async function checkBossProximity(
 }
 
 export async function resolveBossCombat(
-  playerId: string
+  playerId: string,
+  defend: boolean = false
 ): Promise<BossCombatResult> {
   const player = await getPlayer(playerId);
   if (!player) throw new Error('Player not found');
@@ -97,6 +107,7 @@ export async function resolveBossCombat(
   await spendAp(playerId, 1);
 
   const heroModifiers: string[] = [];
+  if (defend) heroModifiers.push('Defending');
 
   // The die itself is always 1-6. The Warrior's +1 is a modifier applied to the
   // *total* used for the clash — it never makes the die face show a 7.
@@ -104,10 +115,14 @@ export async function resolveBossCombat(
   const warriorBonus = getBossRollBonus(player.role) + (player.boss_roll_bonus ?? 0);
   if (warriorBonus > 0) heroModifiers.push(`Warrior +${warriorBonus}`);
 
-  const bossRoll = rollDice();
+  // Boss rolls — may use an ability with a bonus
+  let bossRoll = rollDice();
+  const bossAbility = pickBossAbility();
+  const bossTotal = bossRoll + bossAbility.bonus;
+  heroModifiers.push(`Boss: ${bossAbility.name} (+${bossAbility.bonus})`);
 
   // Reroll ability (Mage / Arcane Staff): if the Boss is winning, try one reroll.
-  if (heroDie + warriorBonus < bossRoll && hasRerollAbility(player.role, player.inventory as any)) {
+  if (heroDie + warriorBonus < bossTotal && hasRerollAbility(player.role, player.inventory as any)) {
     const rerolled = rollDice();
     if (rerolled > heroDie) {
       heroDie = rerolled;
@@ -118,7 +133,7 @@ export async function resolveBossCombat(
   // `heroRoll` is the raw die shown to players; `heroTotal` drives the outcome.
   const heroRoll = heroDie;
   const heroTotal = heroDie + warriorBonus;
-  const difference = Math.abs(heroTotal - bossRoll);
+  const difference = Math.abs(heroTotal - bossTotal);
   const baseDamage = getRoleBaseDamage(player.role) + (player.base_damage_bonus ?? 0);
   const itemBonus = getItemBonusDamage(player.role, player.inventory as any);
 
@@ -129,7 +144,7 @@ export async function resolveBossCombat(
   let newBossHp = currentBossHp;
   let newPlayerHp = player.hp;
 
-  if (heroTotal >= bossRoll) {
+  if (heroTotal >= bossTotal) {
     // Hero wins (ties go to the hero): Boss takes Difference + Base + Item bonuses.
     damageTarget = 'boss';
     finalDamage = difference + baseDamage + itemBonus;
@@ -152,6 +167,11 @@ export async function resolveBossCombat(
     // Boss wins: the Hero takes damage equal to the difference.
     damageTarget = 'hero';
     finalDamage = difference;
+    // Defend halves incoming damage (rounded down, minimum 1)
+    if (defend && finalDamage > 1) {
+      finalDamage = Math.max(1, Math.floor(finalDamage / 2));
+      heroModifiers.push('Defend halved damage');
+    }
     newPlayerHp = Math.max(0, player.hp - finalDamage);
     await updatePlayer(playerId, { hp: newPlayerHp });
   }
@@ -162,10 +182,10 @@ export async function resolveBossCombat(
     player.room_id,
     playerId,
     'BOSS_COMBAT',
-    `${player.username} clashed with the boss (Hero: ${heroRoll} vs Boss: ${bossRoll})`,
+    `${player.username} clashed with the boss (Hero: ${heroRoll} vs Boss: ${bossRoll} + ${bossAbility.bonus})`,
     damageTarget === 'boss'
       ? `Dealt ${finalDamage} damage. Boss HP: ${newBossHp}${bossDefeated ? ' - DEFEATED!' : ''}`
-      : `The boss struck back for ${finalDamage} HP. ${player.username} HP: ${newPlayerHp}`
+      : `${bossAbility.description} The boss struck back for ${finalDamage} HP. ${player.username} HP: ${newPlayerHp}`
   );
 
   return {

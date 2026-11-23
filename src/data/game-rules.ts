@@ -1,7 +1,20 @@
 import type { RoleId, ItemId } from "@/types/game";
+import { MAX_HP } from "@/types/game";
+
+export function getActualMaxHp(player: { max_hp_bonus?: number }): number {
+  return MAX_HP + (player.max_hp_bonus ?? 0);
+}
 
 export const STARTING_HP = 100;
 export const BASE_BOSS_HP = 200;
+
+/** Scale boss HP based on the number of living players entering the battle. */
+export function getScaledBossHp(playerCount: number): number {
+  if (playerCount <= 1) return 150;
+  if (playerCount === 2) return 200;
+  if (playerCount === 3) return 270;
+  return 350;
+}
 export const BOSS_BASE_DAMAGE = 15;
 export const MAX_INVENTORY_SIZE = 3;
 export const HEALER_EXTRA_HEALING = 10;
@@ -66,10 +79,28 @@ export function getBossRollBonus(role: RoleId): number {
 
 export function getItemBonusDamage(role: RoleId, inventory: ItemId[]): number {
   let bonus = 0;
-  // Titan Blade only boosts boss damage for the Warrior
-  if (role === "WARRIOR" && inventory.includes("titan_blade")) bonus += 5;
-  // Hunter's Bow only boosts the Hunter's adjacent boss attacks
-  if (role === "HUNTER" && inventory.includes("hunters_bow")) bonus += 5;
+  // Titan Blade: +5 boss damage for Warrior, +1 for others
+  if (inventory.includes("titan_blade")) {
+    bonus += role === "WARRIOR" ? 5 : 1;
+  }
+  // Hunter's Bow: +5 adjacent boss damage for Hunter, +1 for others
+  if (inventory.includes("hunters_bow")) {
+    bonus += role === "HUNTER" ? 5 : 1;
+  }
+  return bonus;
+}
+
+/** Battle-specific passive weapon bonus (applied during boss battle attacks). */
+export function getBattleWeaponBonus(role: RoleId, inventory: ItemId[], isFirstAttack: boolean): number {
+  let bonus = 0;
+  // Titan Blade (Iron Greatsword): +3 battle damage for Warrior, +1 for others
+  if (inventory.includes("titan_blade")) {
+    bonus += role === "WARRIOR" ? 3 : 1;
+  }
+  // Hunter's Bow (Hunter's Longbow): first attack +5 for Hunter, +2 for others
+  if (inventory.includes("hunters_bow") && isFirstAttack) {
+    bonus += role === "HUNTER" ? 5 : 2;
+  }
   return bonus;
 }
 
@@ -144,56 +175,56 @@ export const ITEMS: Record<ItemId, ItemConfig> = {
     id: "titan_blade",
     name: "Titan Blade",
     description: "A massive sword forged in volcanic fire.",
-    role_bonuses: { WARRIOR: "+5 boss damage" },
-    universal_effect: "+3 toxic region defense",
+    role_bonuses: { WARRIOR: "+3 Boss Battle damage" },
+    universal_effect: "+1 Boss Battle damage",
   },
   arcane_staff: {
     id: "arcane_staff",
     name: "Arcane Staff",
     description: "A staff pulsing with ancient magical energy.",
-    role_bonuses: { MAGE: "Teleport cost reduced by 5" },
-    universal_effect: "One extra boss reroll",
+    role_bonuses: { MAGE: "Arcane Burst +5 damage" },
+    universal_effect: "+1 damage on next attack",
   },
   divine_amulet: {
     id: "divine_amulet",
     name: "Divine Amulet",
     description: "A holy relic that radiates warm light.",
-    role_bonuses: { HEALER: "+10 healing" },
-    universal_effect: "Restore 10 HP once",
+    role_bonuses: { HEALER: "Healing +10 HP" },
+    universal_effect: "Restore 10 HP once during Boss Battle",
   },
   shadowfang: {
     id: "shadowfang",
     name: "Shadowfang",
     description: "A dagger that seems to bend shadows around it.",
-    role_bonuses: { ROGUE: "One free movement turn" },
-    universal_effect: "Ignore one movement AP cost",
+    role_bonuses: { ROGUE: "Backstab +7 damage" },
+    universal_effect: "Evade next Boss attack once",
   },
   compass_of_light: {
     id: "compass_of_light",
     name: "Compass of Light",
     description: "Points toward hidden treasures.",
-    role_bonuses: { NAVIGATOR: "Reveal two nearby locations" },
-    universal_effect: "One additional safe-route question",
+    role_bonuses: { NAVIGATOR: "Reveal Boss next attack (3 round CD)" },
+    universal_effect: "Reveal Boss next attack once per battle",
   },
   hunters_bow: {
     id: "hunters_bow",
     name: "Hunter's Bow",
     description: "A bow carved from elder wood.",
-    role_bonuses: { HUNTER: "+5 adjacent boss damage" },
-    universal_effect: "Forest healing +5",
+    role_bonuses: { HUNTER: "First attack +5 damage" },
+    universal_effect: "First attack +2 damage",
   },
   ancient_shield: {
     id: "ancient_shield",
     name: "Ancient Shield",
     description: "A shield imbued with protective wards.",
     role_bonuses: {},
-    universal_effect: "Ignore one toxic effect",
+    universal_effect: "Restore 25 HP (one-time use)",
   },
   mystic_potion: {
     id: "mystic_potion",
     name: "Mystic Potion",
-    description: "Choose: heal 25 HP OR gain +3 damage next boss attack.",
+    description: "A swirling elixir of unpredictable power.",
     role_bonuses: {},
-    universal_effect: "Heal 25 HP or +3 next boss damage",
+    universal_effect: "Choose: +2 Damage, +10 Max HP, or +1 Boss Roll (permanent)",
   },
 };
